@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     # Use an app token so the PR triggers CI (GITHUB_TOKEN-created PRs don't)
-    - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+    - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       id: app-token
       with:
         client-id: ${{ secrets.POSIT_CONNECT_PROJECTS_CLIENT_ID }}
@@ -20,7 +20,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
     - name: Upgrade uv.lock
       id: upgrade
       run: |
