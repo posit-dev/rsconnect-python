@@ -69,7 +69,9 @@ def validate_hs256_secret_key(key: bytes):
         raise RSConnectException("Secret key expected to be at least 32 bytes in length")
 
 
-def parse_client_response(response: BootstrapOutputDTO | HTTPResponse) -> tuple[int, BootstrapOutputDTO | JsonData]:
+def parse_client_response(
+    response: BootstrapOutputDTO | HTTPResponse, server_url: str
+) -> tuple[int, BootstrapOutputDTO | JsonData]:
     """
     Helper to handle the response type from RSConnectClient, because
     it can have different types depending on the response
@@ -80,7 +82,7 @@ def parse_client_response(response: BootstrapOutputDTO | HTTPResponse) -> tuple[
     elif isinstance(response, HTTPResponse):
         # fail fast if a non-http exception occurred
         if hasattr(response, "exception") and response.exception is not None:
-            raise RSConnectException(str(response.exception))
+            raise RSConnectException(f"Unable to connect to {server_url}: {response.exception}")
 
         status = response.status if response.status is not None else 500
 
@@ -114,6 +116,7 @@ def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonDa
     if api_key == "":
         raise RSConnectException("Connect returned a successful HTTP response but no API key.")
 
+    # "status" and "message" stay in the output for compatibility with existing scripts.
     return {"status": 200, "api_key": api_key, "message": "Success."}
 
 

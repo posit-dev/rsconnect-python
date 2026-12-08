@@ -1,3 +1,4 @@
+import re
 import tempfile
 from unittest import TestCase
 import pytest
@@ -131,22 +132,22 @@ class TestJsonWebToken(TestCase):
 
     def test_parse_client_response(self):
 
-        status, response = parse_client_response({"api_key": "apikey123"})
+        status, response = parse_client_response({"api_key": "apikey123"}, "http://uri")
         self.assertEqual(status, 200)
         self.assertEqual(response, {"api_key": "apikey123"})
 
-        status, response = parse_client_response({})
+        status, response = parse_client_response({}, "http://uri")
         self.assertEqual(status, 200)
         self.assertEqual(response, {})
 
-        status, response = parse_client_response({"something": "else"})
+        status, response = parse_client_response({"something": "else"}, "http://uri")
         self.assertEqual(status, 200)
         self.assertEqual(response, {"something": "else"})
 
         # test if json_data is none
         not_found_response = HTTPResponse("http://uri")
         not_found_response.status = 404
-        status, response = parse_client_response(not_found_response)
+        status, response = parse_client_response(not_found_response, "http://uri")
         self.assertEqual(status, 404)
         self.assertEqual(response, None)
 
@@ -154,7 +155,7 @@ class TestJsonWebToken(TestCase):
         unauthorized_response = HTTPResponse("http://uri")
         unauthorized_response.status = 401
         unauthorized_response.json_data = {}
-        status, response = parse_client_response(unauthorized_response)
+        status, response = parse_client_response(unauthorized_response, "http://uri")
         self.assertEqual(status, 401)
         self.assertEqual(response, {})
 
@@ -163,24 +164,24 @@ class TestJsonWebToken(TestCase):
         exception_response.exception = ConnectionRefusedError
 
         with pytest.raises(RSConnectException):
-            parse_client_response(exception_response)
+            parse_client_response(exception_response, "http://uri")
 
         # test if json data is something else
         other_response = HTTPResponse("http://uri")
         other_response.status = 500
         other_response.json_data = {"test": "something"}
-        status, response = parse_client_response(other_response)
+        status, response = parse_client_response(other_response, "http://uri")
         self.assertEqual(status, 500)
         self.assertEqual(response, {"test": "something"})
 
         with pytest.raises(RSConnectException):
-            parse_client_response("this_is_invalid")
+            parse_client_response("this_is_invalid", "http://uri")
 
         with pytest.raises(RSConnectException):
-            parse_client_response(123)
+            parse_client_response(123, "http://uri")
 
         with pytest.raises(RSConnectException):
-            parse_client_response(None)
+            parse_client_response(None, "http://uri")
 
     def test_jwt_encoder_constructor(self):
         encoder = JWTEncoder("issuer", "audience", self.secret_key)
@@ -207,24 +208,34 @@ class TestJsonWebToken(TestCase):
         with pytest.raises(RSConnectException):
             produce_bootstrap_output(200, {"something": "else"})
 
-        # if we get a non-200 response with an API key, something is messed up
-
-        with pytest.raises(RSConnectException):
-            produce_bootstrap_output(400, {"api_key": api_key})
-
         expected_successful_result = json.loads(open("tests/testdata/initial-admin-responses/success.json").read())
         self.assertEqual(produce_bootstrap_output(200, {"api_key": api_key}), expected_successful_result)
 
         # any non-200 response is a failure, with or without an API key
-        for status, json_data in [
-            (401, None),
-            (401, {}),
-            (403, {}),
-            (404, {"api_key": ""}),
-            (500, {"something": "else"}),
-            (500, {"api_key": api_key}),
-        ]:
-            with pytest.raises(RSConnectException):
+        non_200_cases = [
+            (400, {"api_key": api_key}, "Bootstrap failed with HTTP 400. Unexpected response status."),
+            (401, None, "Bootstrap failed with HTTP 401. JWT authorization failed."),
+            (401, {}, "Bootstrap failed with HTTP 401. JWT authorization failed."),
+            (
+                403,
+                {},
+                "Bootstrap failed with HTTP 403. Unable to provision initial admin. "
+                "Please check status of Connect database.",
+            ),
+            (
+                404,
+                {"api_key": ""},
+                "Bootstrap failed with HTTP 404. Unable to find provisioning endpoint. "
+                "Connect 2022.10.0 or later provides it. Check your 'rsconnect bootstrap --server' parameter "
+                "and your Connect configuration.",
+            ),
+            (500, {"something": "else"}, "Bootstrap failed with HTTP 500. Unexpected response status."),
+            (500, {"api_key": api_key}, "Bootstrap failed with HTTP 500. Unexpected response status."),
+            (302, {}, "Bootstrap failed with HTTP 302. Unexpected response status."),
+            (201, {"api_key": api_key}, "Bootstrap failed with HTTP 201. Unexpected response status."),
+        ]
+        for status, json_data, expected_message in non_200_cases:
+            with pytest.raises(RSConnectException, match=f"^{re.escape(expected_message)}$"):
                 produce_bootstrap_output(status, json_data)
 
     def test_encoder_generate_standard_claims(self):

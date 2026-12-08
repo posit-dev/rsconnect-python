@@ -1,4 +1,3 @@
-import errno
 import hashlib
 import inspect
 import json
@@ -2231,6 +2230,33 @@ See command help for further details."
         assert env_management_callback(ctx, None, False) is True
 
 
+def _runner() -> CliRunner:
+    # Click 8.2 removed mix_stderr and always keeps stdout and stderr apart.
+    options = {"mix_stderr": False} if "mix_stderr" in inspect.signature(CliRunner).parameters else {}
+    return CliRunner(**options)
+
+
+def _bootstrap_args(server: str) -> list[str]:
+    return ["bootstrap", "--server", server, "--jwt-keypath", "tests/testdata/jwt/secret.key", "--insecure"]
+
+
+def _bootstrap_responder(status: int, body: str, content_type: str, seen_tokens: list[str]):
+    """
+    Returns an httpretty callback that records the JWT of each request and sends a fixed response.
+    """
+
+    def request_callback(request, uri, response_headers):
+        scheme, token = request.headers["Authorization"].split(" ")
+        assert scheme == "Connect-Bootstrap"
+        seen_tokens.append(token)
+        return [status, {"Content-Type": content_type}, body]
+
+    return request_callback
+
+
+_JSON = "application/json"
+
+
 class TestBootstrap(TestCase):
     def setUp(self):
         self.mock_server = "http://localhost:8080"
@@ -2465,16 +2491,6 @@ class TestBootstrap(TestCase):
         self.assertEqual(result.stderr, "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n")
 
 
-def _runner() -> CliRunner:
-    # Click 8.2 removed mix_stderr and always keeps stdout and stderr apart.
-    options = {"mix_stderr": False} if "mix_stderr" in inspect.signature(CliRunner).parameters else {}
-    return CliRunner(**options)
-
-
-def _bootstrap_args(server: str) -> list[str]:
-    return ["bootstrap", "--server", server, "--jwt-keypath", "tests/testdata/jwt/secret.key", "--insecure"]
-
-
 class TestBootstrapFailure:
     """
     `rsconnect bootstrap` exits 1 and prints only the error when it does not get an API key.
@@ -2487,57 +2503,86 @@ class TestBootstrapFailure:
     )
 
     @pytest.mark.parametrize(
-        "status, json_data, expected_stderr",
+        "status, body, content_type, expected_stderr",
         [
-            pytest.param(401, {}, "Error: Bootstrap failed with HTTP 401. JWT authorization failed.\n", id="401"),
+            pytest.param(
+                401, "{}", _JSON, "Error: Bootstrap failed with HTTP 401. JWT authorization failed.\n", id="401"
+            ),
             pytest.param(
                 403,
-                {},
+                "{}",
+                _JSON,
                 "Error: Bootstrap failed with HTTP 403. Unable to provision initial admin. "
                 "Please check status of Connect database.\n",
                 id="403",
             ),
             pytest.param(
                 404,
-                {},
+                "{}",
+                _JSON,
                 "Error: Bootstrap failed with HTTP 404. Unable to find provisioning endpoint. "
                 "Connect 2022.10.0 or later provides it. Check your 'rsconnect bootstrap --server' parameter "
                 "and your Connect configuration.\n",
                 id="404",
             ),
-            pytest.param(500, {}, "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n", id="500"),
+            pytest.param(
+                500, "{}", _JSON, "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n", id="500"
+            ),
             pytest.param(
                 500,
-                {"api_key": "leaked-key-456"},
+                json.dumps({"api_key": "leaked-key-456"}),
+                _JSON,
                 "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n",
                 id="500-with-api-key",
             ),
             pytest.param(
+                204, "", "text/plain", "Error: Bootstrap failed with HTTP 204. Unexpected response status.\n", id="204"
+            ),
+            pytest.param(
                 200,
-                {},
+                "{}",
+                _JSON,
                 "Error: Connect returned a successful HTTP response but no API key.\n",
                 id="200-no-api-key",
             ),
             pytest.param(
                 200,
-                {"api_key": ""},
+                json.dumps({"api_key": ""}),
+                _JSON,
                 "Error: Connect returned a successful HTTP response but no API key.\n",
                 id="200-empty-api-key",
             ),
+            pytest.param(
+                200,
+                "<html><body>Connect</body></html>",
+                "text/html",
+                "Error: Connect returned a successful HTTP response but no API key.\n",
+                id="200-html-body",
+            ),
+            pytest.param(
+                200,
+                "[]",
+                _JSON,
+                "Error: Unrecognized response type: <class 'list'>\n",
+                id="200-json-list",
+            ),
+            pytest.param(
+                200,
+                json.dumps({"api_key": 123}),
+                _JSON,
+                "Error: Connect returned a non-string value for api_key.\n",
+                id="200-non-string-api-key",
+            ),
         ],
     )
-    def test_response_without_api_key_exits_1(self, status, json_data, expected_stderr):
+    def test_response_without_api_key_exits_1(self, status, body, content_type, expected_stderr):
         seen_tokens: list[str] = []
-
-        def request_callback(request, uri, response_headers):
-            scheme, token = request.headers["Authorization"].split(" ")
-            assert scheme == "Connect-Bootstrap"
-            seen_tokens.append(token)
-            return [status, {"Content-Type": "application/json"}, json.dumps(json_data)]
 
         with httpretty.enabled(allow_net_connect=False):
             for endpoint in self.ENDPOINTS:
-                httpretty.register_uri(httpretty.POST, endpoint, body=request_callback)
+                httpretty.register_uri(
+                    httpretty.POST, endpoint, body=_bootstrap_responder(status, body, content_type, seen_tokens)
+                )
             result = _runner().invoke(cli, _bootstrap_args(self.SERVER))
 
         assert result.exit_code == 1, result.output
@@ -2545,19 +2590,49 @@ class TestBootstrapFailure:
         assert result.stderr == expected_stderr
         assert seen_tokens, "bootstrap should send a JWT"
         for token in seen_tokens:
-            assert token not in result.output
+            assert token not in result.stdout
+            assert token not in result.stderr
+
+    @pytest.mark.parametrize(
+        "status, body",
+        [
+            pytest.param(500, "{}", id="500"),
+            pytest.param(200, json.dumps({"api_key": "abc123"}), id="200"),
+        ],
+    )
+    def test_verbose_output_does_not_include_jwt(self, status, body, caplog):
+        caplog.set_level(logging.DEBUG)
+        seen_tokens: list[str] = []
+
+        with httpretty.enabled(allow_net_connect=False):
+            for endpoint in self.ENDPOINTS:
+                httpretty.register_uri(
+                    httpretty.POST, endpoint, body=_bootstrap_responder(status, body, _JSON, seen_tokens)
+                )
+            result = _runner().invoke(cli, _bootstrap_args(self.SERVER) + ["-vv"])
+
+        # httpretty logs each raw request at DEBUG, so only rsconnect records are checked here.
+        rsconnect_log = "\n".join(
+            record.getMessage() for record in caplog.records if record.name.startswith("rsconnect")
+        )
+        assert seen_tokens, "bootstrap should send a JWT"
+        for token in seen_tokens:
+            assert token not in result.stdout
+            assert token not in result.stderr
+            assert token not in rsconnect_log
 
     def test_connection_refused_exits_1(self):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         # The listener is closed, so nothing accepts the connection.
-        result = _runner().invoke(cli, _bootstrap_args(f"http://127.0.0.1:{port}"))
+        server = f"http://127.0.0.1:{port}"
+        result = _runner().invoke(cli, _bootstrap_args(server))
 
-        refused = errno.ECONNREFUSED
         assert result.exit_code == 1, result.output
         assert result.stdout == ""
-        assert result.stderr == f"Error: [Errno {refused}] {os.strerror(refused)}\n"
+        assert result.stderr.startswith(f"Error: Unable to connect to {server}: ")
+        assert result.stderr.endswith("\n")
 
 
 class TestDeployNodeJS:

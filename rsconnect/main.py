@@ -1032,7 +1032,6 @@ def bootstrap(
     token_generator = TokenGenerator(secret_key)
 
     bootstrap_token = token_generator.bootstrap()
-    logger.debug("Generated JWT:\n" + bootstrap_token)
 
     logger.debug("Insecure: " + str(insecure))
 
@@ -1049,7 +1048,7 @@ def bootstrap(
         response = connect_client.bootstrap()
 
         # post-processing on response data
-        status, json_data = parse_client_response(response)
+        status, json_data = parse_client_response(response, server)
         output = produce_bootstrap_output(status, json_data)
         if raw:
             click.echo(output["api_key"])
