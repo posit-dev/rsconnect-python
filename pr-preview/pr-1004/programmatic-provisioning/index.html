@@ -1136,6 +1136,7 @@ which uses a JSON Web Token to request an initial API key from a fresh Connect i
 <span class="w">    </span>--server<span class="w"> </span>https://connect.example.org:3939<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--jwt-keypath<span class="w"> </span>/path/to/secret.key
 </code></pre></div>
+<p>The bootstrap API key is for an installation controller. On Connect versions where the bootstrap API key does not belong to a user, the key cannot own or deploy content. To deploy content, create a user and an API key for that user.</p>
 <p>A full description on how to use <code>rsconnect bootstrap</code> in a provisioning workflow is provided in the Connect administrator guide's
 <a href="https://docs.posit.co/connect/admin/programmatic-provisioning">programmatic provisioning</a> documentation.</p>
 

@@ -1129,7 +1129,7 @@
 
 
 <h1 id="rsconnect-server-bootstrap">rsconnect server bootstrap<a class="headerlink" href="#rsconnect-server-bootstrap" title="Permanent link">#</a></h1>
-<p>Creates an initial admin user to bootstrap a Connect instance. Returns the provisioned API key.</p>
+<p>Creates an initial admin user to bootstrap a Connect instance. Returns the provisioned API key. The bootstrap API key is for an installation controller. On Connect versions where the bootstrap API key does not belong to a user, the key cannot own or deploy content. To deploy content, create a user and an API key for that user.</p>
 <p><strong>Usage:</strong></p>
 <div class="highlight"><pre><span></span><code>rsconnect server bootstrap [OPTIONS]
 </code></pre></div>
