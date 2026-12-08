@@ -1,8 +1,9 @@
 import os
 import textwrap
 
-
 from rsconnect.exception import RSConnectException
+
+from .prog import prog_command
 
 _CONNECT_REQUEST_TIMEOUT_KEY: str = "CONNECT_REQUEST_TIMEOUT"
 _CONNECT_REQUEST_TIMEOUT_DEFAULT_VALUE: str = "300"
@@ -83,6 +84,6 @@ def get_task_timeout_help_message(timeout: int = get_task_timeout()) -> str:
 
         Example:
 
-            CONNECT_TASK_TIMEOUT={_CONNECT_TASK_TIMEOUT_DEFAULT_VALUE} rsconnect deploy api --server <your-server> --api-key <your-api-key> ./
+            CONNECT_TASK_TIMEOUT={_CONNECT_TASK_TIMEOUT_DEFAULT_VALUE} {prog_command("deploy api")} --server <your-server> --api-key <your-api-key> ./
         """  # noqa: E501
     )
