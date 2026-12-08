@@ -2491,6 +2491,11 @@ class TestBootstrap(TestCase):
         self.assertEqual(result.stderr, "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n")
 
 
+UNEXPECTED_BODY = (
+    "Error: Bootstrap failed. The server returned an unexpected response body (expected a JSON object with api_key).\n"
+)
+
+
 class TestBootstrapFailure:
     """
     `rsconnect bootstrap` exits 1 and prints only the error when it does not get an API key.
@@ -2536,6 +2541,16 @@ class TestBootstrapFailure:
                 id="500-with-api-key",
             ),
             pytest.param(
+                201,
+                json.dumps({"api_key": "leaked-key-201"}),
+                _JSON,
+                "Error: Bootstrap failed with HTTP 201. Unexpected response status.\n",
+                id="201-with-api-key",
+            ),
+            pytest.param(
+                201, "", _JSON, "Error: Bootstrap failed with HTTP 201. Unexpected response status.\n", id="201-no-body"
+            ),
+            pytest.param(
                 204, "", "text/plain", "Error: Bootstrap failed with HTTP 204. Unexpected response status.\n", id="204"
             ),
             pytest.param(
@@ -2554,25 +2569,15 @@ class TestBootstrapFailure:
             ),
             pytest.param(
                 200,
-                "<html><body>Connect</body></html>",
-                "text/html",
-                "Error: Connect returned a successful HTTP response but no API key.\n",
-                id="200-html-body",
-            ),
-            pytest.param(
-                200,
-                "[]",
-                _JSON,
-                "Error: Unrecognized response type: <class 'list'>\n",
-                id="200-json-list",
-            ),
-            pytest.param(
-                200,
                 json.dumps({"api_key": 123}),
                 _JSON,
                 "Error: Connect returned a non-string value for api_key.\n",
                 id="200-non-string-api-key",
             ),
+            pytest.param(200, "<html><body>Connect</body></html>", "text/html", UNEXPECTED_BODY, id="200-html-body"),
+            pytest.param(200, "[]", _JSON, UNEXPECTED_BODY, id="200-json-list"),
+            pytest.param(200, json.dumps("abc"), _JSON, UNEXPECTED_BODY, id="200-json-string"),
+            pytest.param(200, "123", _JSON, UNEXPECTED_BODY, id="200-json-number"),
         ],
     )
     def test_response_without_api_key_exits_1(self, status, body, content_type, expected_stderr):

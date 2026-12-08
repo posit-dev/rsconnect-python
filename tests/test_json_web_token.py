@@ -131,57 +131,35 @@ class TestJsonWebToken(TestCase):
         validate_hs256_secret_key(b"12345678901234567890123456789012345678901234567890")
 
     def test_parse_client_response(self):
+        server_url = "http://uri"
 
-        status, response = parse_client_response({"api_key": "apikey123"}, "http://uri")
-        self.assertEqual(status, 200)
-        self.assertEqual(response, {"api_key": "apikey123"})
+        # a 200 response keeps its status and parsed JSON body
+        ok_response = HTTPResponse(server_url)
+        ok_response.status = 200
+        ok_response.json_data = {"api_key": "apikey123"}
+        self.assertEqual(parse_client_response(ok_response, server_url), (200, {"api_key": "apikey123"}))
 
-        status, response = parse_client_response({}, "http://uri")
-        self.assertEqual(status, 200)
-        self.assertEqual(response, {})
+        # a 2xx response other than 200 keeps its own status, so produce_bootstrap_output can reject it
+        created_response = HTTPResponse(server_url)
+        created_response.status = 201
+        created_response.json_data = {"api_key": "apikey123"}
+        self.assertEqual(parse_client_response(created_response, server_url), (201, {"api_key": "apikey123"}))
 
-        status, response = parse_client_response({"something": "else"}, "http://uri")
-        self.assertEqual(status, 200)
-        self.assertEqual(response, {"something": "else"})
-
-        # test if json_data is none
-        not_found_response = HTTPResponse("http://uri")
+        # a response without a JSON body has no JSON data
+        not_found_response = HTTPResponse(server_url)
         not_found_response.status = 404
-        status, response = parse_client_response(not_found_response, "http://uri")
-        self.assertEqual(status, 404)
-        self.assertEqual(response, None)
+        self.assertEqual(parse_client_response(not_found_response, server_url), (404, None))
 
-        # test if json_data is empty
-        unauthorized_response = HTTPResponse("http://uri")
+        unauthorized_response = HTTPResponse(server_url)
         unauthorized_response.status = 401
         unauthorized_response.json_data = {}
-        status, response = parse_client_response(unauthorized_response, "http://uri")
-        self.assertEqual(status, 401)
-        self.assertEqual(response, {})
+        self.assertEqual(parse_client_response(unauthorized_response, server_url), (401, {}))
 
-        # test if an exception bubbles up
-        exception_response = HTTPResponse("http://uri")
-        exception_response.exception = ConnectionRefusedError
-
-        with pytest.raises(RSConnectException):
-            parse_client_response(exception_response, "http://uri")
-
-        # test if json data is something else
-        other_response = HTTPResponse("http://uri")
-        other_response.status = 500
-        other_response.json_data = {"test": "something"}
-        status, response = parse_client_response(other_response, "http://uri")
-        self.assertEqual(status, 500)
-        self.assertEqual(response, {"test": "something"})
-
-        with pytest.raises(RSConnectException):
-            parse_client_response("this_is_invalid", "http://uri")
-
-        with pytest.raises(RSConnectException):
-            parse_client_response(123, "http://uri")
-
-        with pytest.raises(RSConnectException):
-            parse_client_response(None, "http://uri")
+        # a request that never reached the server raises, and the message names the server
+        exception_response = HTTPResponse(server_url, exception=ConnectionRefusedError("refused"))
+        with pytest.raises(RSConnectException) as excinfo:
+            parse_client_response(exception_response, server_url)
+        self.assertEqual(excinfo.value.message, "Unable to connect to http://uri: refused")
 
     def test_jwt_encoder_constructor(self):
         encoder = JWTEncoder("issuer", "audience", self.secret_key)
@@ -207,6 +185,14 @@ class TestJsonWebToken(TestCase):
 
         with pytest.raises(RSConnectException):
             produce_bootstrap_output(200, {"something": "else"})
+
+        # a 200 response whose body is not a JSON object is an unexpected body
+        unexpected_body = (
+            "Bootstrap failed. The server returned an unexpected response body (expected a JSON object with api_key)."
+        )
+        for json_data in [[], "abc", 123, None]:
+            with pytest.raises(RSConnectException, match=f"^{re.escape(unexpected_body)}$"):
+                produce_bootstrap_output(200, json_data)
 
         expected_successful_result = json.loads(open("tests/testdata/initial-admin-responses/success.json").read())
         self.assertEqual(produce_bootstrap_output(200, {"api_key": api_key}), expected_successful_result)
