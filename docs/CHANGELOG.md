@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `rsconnect bootstrap` exits with status 1 when Connect returns an HTTP error (such as 404 from a Connect version that lacks the bootstrap endpoint) or no API key. It prints the error to stderr and writes no output to stdout. [#716](https://github.com/posit-dev/rsconnect-python/issues/716)
+
 ## [1.34.1] - 2026-11-19
 
 ### Fixed

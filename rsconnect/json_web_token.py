@@ -95,8 +95,14 @@ def parse_client_response(response: BootstrapOutputDTO | HTTPResponse) -> tuple[
 
 def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonData) -> dict[str, int | str]:
     """
-    Produces the expected programmatic output format from a request to the initial_admin endpoint
+    Returns the output of a successful request to the bootstrap endpoint.
+
+    Raises RSConnectException for any response other than HTTP 200 with an API key, so the
+    CLI exits with status 1. The error message never includes the API key or the JWT.
     """
+
+    if status != 200:
+        raise RSConnectException(_bootstrap_failure_message(status))
 
     # Parse the returned API key if one is provided
     api_key = ""
@@ -105,32 +111,30 @@ def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonDa
         if not isinstance(api_key, str):
             raise RSConnectException("Connect returned a non-string value for api_key.")
 
-    # Catch unexpected response states and error early
-    if status == 200 and api_key == "":
+    if api_key == "":
         raise RSConnectException("Connect returned a successful HTTP response but no API key.")
 
-    if status != 200 and api_key != "":
-        raise RSConnectException("Connect returned a non-successful HTTP response and an API key. ")
+    return {"status": 200, "api_key": api_key, "message": "Success."}
 
-    output = {"status": status, "api_key": api_key}
 
-    # Create a helpful error message
-    message = "Unexpected response status."
-    if status == 200:
-        message = "Success."
-    elif status == 401:
-        message = "JWT authorization failed."
+def _bootstrap_failure_message(status: int) -> str:
+    """
+    Returns the error message for a non-200 response from the bootstrap endpoint.
+    """
+
+    if status == 401:
+        detail = "JWT authorization failed."
     elif status == 403:
-        message = "Unable to provision initial admin. Please check status of Connect database."
+        detail = "Unable to provision initial admin. Please check status of Connect database."
     elif status == 404:
-        message = (
-            "Unable to find provisioning endpoint. Please check your 'rsconnect bootstrap --server' "
-            "parameter and your Connect configuration."
+        detail = (
+            "Unable to find provisioning endpoint. Connect 2022.10.0 or later provides it. "
+            "Check your 'rsconnect bootstrap --server' parameter and your Connect configuration."
         )
+    else:
+        detail = "Unexpected response status."
 
-    output["message"] = message
-
-    return output
+    return f"Bootstrap failed with HTTP {status}. {detail}"
 
 
 class JWTEncoder:
