@@ -14,7 +14,6 @@ import jwt
 
 from .exception import RSConnectException
 from .http_support import HTTPResponse, JsonData
-from .models import BootstrapOutputDTO
 
 DEFAULT_ISSUER = "rsconnect-python"
 DEFAULT_AUDIENCE = "rsconnect"
@@ -23,6 +22,10 @@ BOOTSTRAP_SCOPE = "bootstrap"
 BOOTSTRAP_EXP = timedelta(minutes=15)
 
 SECRET_KEY_ENV = "CONNECT_BOOTSTRAP_SECRETKEY"
+
+_UNEXPECTED_BODY_MESSAGE = (
+    "Bootstrap failed. The server returned an unexpected response body (expected a JSON object with api_key)."
+)
 
 
 def read_secret_key(keypath: str | None) -> bytes:
@@ -69,33 +72,22 @@ def validate_hs256_secret_key(key: bytes):
         raise RSConnectException("Secret key expected to be at least 32 bytes in length")
 
 
-def parse_client_response(
-    response: BootstrapOutputDTO | HTTPResponse, server_url: str
-) -> tuple[int, BootstrapOutputDTO | JsonData]:
+def parse_client_response(response: HTTPResponse, server_url: str) -> tuple[int, JsonData]:
     """
-    Helper to handle the response type from RSConnectClient, because
-    it can have different types depending on the response
+    Returns the status and the parsed JSON body of a response from the bootstrap endpoint.
+
+    Raises RSConnectException when the request did not reach the server. The message names the server.
     """
 
-    if isinstance(response, dict):
-        return 200, response
-    elif isinstance(response, HTTPResponse):
-        # fail fast if a non-http exception occurred
-        if hasattr(response, "exception") and response.exception is not None:
-            raise RSConnectException(f"Unable to connect to {server_url}: {response.exception}")
+    # fail fast if a non-http exception occurred
+    if response.exception is not None:
+        raise RSConnectException(f"Unable to connect to {server_url}: {response.exception}")
 
-        status = response.status if response.status is not None else 500
-
-        json_data: JsonData = {}
-        if hasattr(response, "json_data"):
-            json_data = response.json_data
-
-        return status, json_data
-
-    raise RSConnectException("Unrecognized response type: " + str(type(response)))
+    status = response.status if response.status is not None else 500
+    return status, response.json_data
 
 
-def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonData) -> dict[str, int | str]:
+def produce_bootstrap_output(status: int, json_data: JsonData) -> dict[str, int | str]:
     """
     Returns the output of a successful request to the bootstrap endpoint.
 
@@ -106,12 +98,12 @@ def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonDa
     if status != 200:
         raise RSConnectException(_bootstrap_failure_message(status))
 
-    # Parse the returned API key if one is provided
-    api_key = ""
-    if isinstance(json_data, dict) and "api_key" in json_data:
-        api_key = json_data["api_key"]
-        if not isinstance(api_key, str):
-            raise RSConnectException("Connect returned a non-string value for api_key.")
+    if not isinstance(json_data, dict):
+        raise RSConnectException(_UNEXPECTED_BODY_MESSAGE)
+
+    api_key = json_data.get("api_key", "")
+    if not isinstance(api_key, str):
+        raise RSConnectException("Connect returned a non-string value for api_key.")
 
     if api_key == "":
         raise RSConnectException("Connect returned a successful HTTP response but no API key.")
