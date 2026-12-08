@@ -10,5 +10,7 @@ rsconnect bootstrap \
     --jwt-keypath /path/to/secret.key
 ```
 
+The bootstrap API key is for an installation controller. On Connect versions where the key belongs to a bootstrap principal, the key cannot own or deploy content. To deploy content, create a user and an API key for that user.
+
 A full description on how to use `rsconnect bootstrap` in a provisioning workflow is provided in the Connect administrator guide's
 [programmatic provisioning](https://docs.posit.co/connect/admin/programmatic-provisioning) documentation.
