@@ -2599,13 +2599,14 @@ class TestBootstrapFailure:
             assert token not in result.stderr
 
     @pytest.mark.parametrize(
-        "status, body",
+        "status, body, secrets",
         [
-            pytest.param(500, "{}", id="500"),
-            pytest.param(200, json.dumps({"api_key": "abc123"}), id="200"),
+            pytest.param(500, "{}", (), id="500"),
+            pytest.param(200, json.dumps({"api_key": "abc123"}), (), id="200"),
+            pytest.param(201, json.dumps({"api_key": "leaked-key-201"}), ("leaked-key-201",), id="201-with-api-key"),
         ],
     )
-    def test_verbose_output_does_not_include_jwt(self, status, body, caplog):
+    def test_verbose_output_does_not_include_jwt(self, status, body, secrets, caplog):
         caplog.set_level(logging.DEBUG)
         seen_tokens: list[str] = []
 
@@ -2625,6 +2626,52 @@ class TestBootstrapFailure:
             assert token not in result.stdout
             assert token not in result.stderr
             assert token not in rsconnect_log
+        for secret in secrets:
+            assert secret not in result.stdout
+            assert secret not in result.stderr
+            assert secret not in rsconnect_log
+
+    def test_server_error_on_v1_does_not_fall_back(self):
+        """
+        Only a 404 from the v1 endpoint falls back to the experimental endpoint. A 500 must not reach it.
+        """
+        experimental_requests: list[str] = []
+
+        def experimental_callback(request, uri, response_headers):
+            experimental_requests.append(uri)
+            return [200, {"Content-Type": _JSON}, json.dumps({"api_key": "fallback-key"})]
+
+        with httpretty.enabled(allow_net_connect=False):
+            httpretty.register_uri(httpretty.POST, self.ENDPOINTS[0], body=_bootstrap_responder(500, "{}", _JSON, []))
+            httpretty.register_uri(httpretty.POST, self.ENDPOINTS[1], body=experimental_callback)
+            result = _runner().invoke(cli, _bootstrap_args(self.SERVER))
+
+        assert result.exit_code == 1, result.output
+        assert result.stdout == ""
+        assert result.stderr == "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n"
+        assert experimental_requests == []
+
+    def test_not_found_on_v1_falls_back_and_hides_key_from_failure(self):
+        """
+        A 404 from v1 falls back to the experimental endpoint. Its failure response must not show the key.
+        """
+        seen_tokens: list[str] = []
+
+        with httpretty.enabled(allow_net_connect=False):
+            httpretty.register_uri(httpretty.POST, self.ENDPOINTS[0], body=_bootstrap_responder(404, "{}", _JSON, []))
+            httpretty.register_uri(
+                httpretty.POST,
+                self.ENDPOINTS[1],
+                body=_bootstrap_responder(201, json.dumps({"api_key": "leaked-key-201"}), _JSON, seen_tokens),
+            )
+            result = _runner().invoke(cli, _bootstrap_args(self.SERVER))
+
+        assert seen_tokens, "the experimental endpoint should receive the JWT"
+        assert result.exit_code == 1, result.output
+        assert result.stdout == ""
+        assert result.stderr == "Error: Bootstrap failed with HTTP 201. Unexpected response status.\n"
+        assert "leaked-key-201" not in result.stdout
+        assert "leaked-key-201" not in result.stderr
 
     def test_connection_refused_exits_1(self):
         with socket.socket() as listener:

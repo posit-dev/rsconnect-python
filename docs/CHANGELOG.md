@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `rsconnect bootstrap` exits with status 1 when Connect returns an HTTP error (such as 404 from a Connect version that lacks the bootstrap endpoint), a 2xx status other than 200, or no API key. It reports the real status and gives a clear message when the response body is not a JSON object. It writes errors to stderr only, and the bootstrap JWT no longer appears in `-vv` output. [#716](https://github.com/posit-dev/rsconnect-python/issues/716)
+- `rsconnect bootstrap` exits with status 1 when Connect returns an HTTP error (such as 404 from a Connect version that lacks the bootstrap endpoint), a 2xx status other than 200, or no API key. It reports the real status, writes errors to stderr only, and gives a clear message when the response body is not a JSON object. [#716](https://github.com/posit-dev/rsconnect-python/issues/716)
+- `rsconnect bootstrap` no longer prints the bootstrap JWT in `-vv` output. [#716](https://github.com/posit-dev/rsconnect-python/issues/716)
 
 ## [1.34.1] - 2026-11-19
 
