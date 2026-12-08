@@ -857,7 +857,6 @@ class ServerAliasHidingGroup(ProgRootGroup):
     the ``server`` group, which is their advertised home. They remain fully
     invokable at the top level (e.g. ``rsconnect add``) and are still offered
     by shell completion; this only declutters ``rsconnect --help``.
-
     """
 
     def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:

@@ -39,11 +39,11 @@ def prog_name() -> str:
     prog = ctx.meta.get(PROG_META_KEY)
     if isinstance(prog, str) and prog:
         return prog
-    # The root group sets the name when it is mounted, so it is not mounted.
-    # These commands may have been mounted one by one, though: then the name
-    # is that of the group that holds the outermost of them. Only while one of
-    # them runs, though: the context may be another CLI's entirely, such as
-    # `mkdocs build` while it documents these commands.
+    # The root group was not mounted, or it would have set the name. If one of
+    # these commands is running inside another CLI's group, which mounted them
+    # one by one, that group's path is the name. Outside these commands, the
+    # context belongs to some other program (e.g. mkdocs documenting them),
+    # and the name is `rsconnect`.
     if not _is_subcommand(ctx):
         return DEFAULT_PROG
     while ctx.parent is not None and _is_subcommand(ctx):
@@ -65,7 +65,7 @@ def invoked_command() -> str:
     rather than after ``argv[0]``.
     """
     names: list[str] = []
-    ctx: click.Context | None = click.get_current_context()
+    ctx = click.get_current_context(silent=True)
     while ctx is not None and _is_subcommand(ctx):
         names.append(ctx.info_name or ctx.command.name or "")
         ctx = ctx.parent

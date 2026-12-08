@@ -68,7 +68,7 @@ def store(tmp_path: Path) -> Iterator[ServerStore]:
 
 
 def _help_pages(group: click.Group, path: list[str]) -> Iterator[list[str]]:
-    """The args for `--help` on the group and every command below it, skipping hidden aliases."""
+    """The args for `--help` on the group and every command below it, hidden aliases included."""
     yield path
     for name, command in group.commands.items():
         if isinstance(command, click.Group):
@@ -118,6 +118,19 @@ class TestMessages:
     def test_nested_command_error_names_the_command_as_invoked(self, posit: click.Group, store: ServerStore):
         output = _invoke(posit, ["connect", "content", "build", "ls", "-n", "shiny"])
         assert "`posit connect content build ls` requires a Posit Connect server." in output
+
+    def test_quickstart_names_the_mounting_cli(
+        self, posit: click.Group, store: ServerStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.chdir(tmp_path)
+        output = _invoke(posit, ["connect", "quickstart", "streamlit", "hello_app"])
+        assert "To deploy:       posit connect deploy pyproject ." in output
+        readme = (tmp_path / "hello_app" / "README.md").read_text()
+        assert "scaffolded by `posit connect quickstart`" in readme
+        assert "\nposit connect deploy pyproject .\n" in readme
+
+        output = _invoke(posit, ["connect", "quickstart", "quarto-shiny", "other_app"])
+        assert "`posit connect quickstart` does not yet support 'quarto-shiny'" in output
 
     @pytest.mark.usefixtures("offline")
     def test_standalone_errors_name_rsconnect(self, store: ServerStore):
