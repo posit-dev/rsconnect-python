@@ -215,35 +215,17 @@ class TestJsonWebToken(TestCase):
         expected_successful_result = json.loads(open("tests/testdata/initial-admin-responses/success.json").read())
         self.assertEqual(produce_bootstrap_output(200, {"api_key": api_key}), expected_successful_result)
 
-        expected_forbidden_result = json.loads(
-            open("tests/testdata/initial-admin-responses/forbidden_error.json").read()
-        )
-        self.assertEqual(produce_bootstrap_output(403, None), expected_forbidden_result)
-        self.assertEqual(produce_bootstrap_output(403, {}), expected_forbidden_result)
-        self.assertEqual(produce_bootstrap_output(403, {"api_key": ""}), expected_forbidden_result)
-        self.assertEqual(produce_bootstrap_output(403, {"something": "else"}), expected_forbidden_result)
-
-        expected_unauthorized_error_result = json.loads(
-            open("tests/testdata/initial-admin-responses/unauthorized_error.json").read()
-        )
-        self.assertEqual(produce_bootstrap_output(401, None), expected_unauthorized_error_result)
-        self.assertEqual(produce_bootstrap_output(401, {}), expected_unauthorized_error_result)
-        self.assertEqual(produce_bootstrap_output(401, {"api_key": ""}), expected_unauthorized_error_result)
-        self.assertEqual(produce_bootstrap_output(401, {"something": "else"}), expected_unauthorized_error_result)
-
-        expected_not_found_error_result = json.loads(
-            open("tests/testdata/initial-admin-responses/not_found_error.json").read()
-        )
-        self.assertEqual(produce_bootstrap_output(404, None), expected_not_found_error_result)
-        self.assertEqual(produce_bootstrap_output(404, {}), expected_not_found_error_result)
-        self.assertEqual(produce_bootstrap_output(404, {"api_key": ""}), expected_not_found_error_result)
-        self.assertEqual(produce_bootstrap_output(404, {"something": "else"}), expected_not_found_error_result)
-
-        expected_other_error_result = json.loads(open("tests/testdata/initial-admin-responses/other_error.json").read())
-        self.assertEqual(produce_bootstrap_output(500, None), expected_other_error_result)
-        self.assertEqual(produce_bootstrap_output(500, {}), expected_other_error_result)
-        self.assertEqual(produce_bootstrap_output(500, {"api_key": ""}), expected_other_error_result)
-        self.assertEqual(produce_bootstrap_output(500, {"something": "else"}), expected_other_error_result)
+        # any non-200 response is a failure, with or without an API key
+        for status, json_data in [
+            (401, None),
+            (401, {}),
+            (403, {}),
+            (404, {"api_key": ""}),
+            (500, {"something": "else"}),
+            (500, {"api_key": api_key}),
+        ]:
+            with pytest.raises(RSConnectException):
+                produce_bootstrap_output(status, json_data)
 
     def test_encoder_generate_standard_claims(self):
         """
