@@ -3328,61 +3328,106 @@ class TestGenerateGitTitle:
         assert result == "myrepo/subdir"
 
 
+@pytest.fixture
+def entrypoint_content(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for name in ["doc.qmd", "other.qmd", "nb.ipynb"]:
+        (tmp_path / name).write_text("{}")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "doc.qmd").write_text("{}")
+    (tmp_path / "sub" / "nb.ipynb").write_text("{}")
+    return tmp_path
+
+
 @pytest.mark.parametrize(
-    ("args", "expected_path"),
+    ("path", "entrypoint", "allow_directory", "expected"),
     [
-        pytest.param(["doc.qmd"], "doc.qmd", id="positional-only"),
-        pytest.param(["--entrypoint", "doc.qmd"], "doc.qmd", id="entrypoint-only"),
-        pytest.param(["--entrypoint", "doc.qmd", "."], "doc.qmd", id="directory-and-entrypoint"),
-        pytest.param(["--entrypoint", "doc.qmd", "sub"], os.path.join("sub", "doc.qmd"), id="subdirectory"),
-        pytest.param(["--entrypoint", "doc.qmd", "doc.qmd"], "doc.qmd", id="same-document"),
-        pytest.param(["-e", "doc.qmd", os.path.join("sub", "doc.qmd")], os.path.join("sub", "doc.qmd"), id="short"),
+        pytest.param("doc.qmd", None, True, "doc.qmd", id="document-only"),
+        pytest.param("sub", None, True, "sub", id="project-directory"),
+        pytest.param(None, "doc.qmd", True, "doc.qmd", id="entrypoint-only"),
+        pytest.param(".", "doc.qmd", True, "doc.qmd", id="current-directory"),
+        pytest.param("sub", "doc.qmd", True, os.path.join("sub", "doc.qmd"), id="subdirectory"),
+        pytest.param("doc.qmd", "doc.qmd", True, "doc.qmd", id="same-document"),
+        pytest.param(os.path.join("sub", "doc.qmd"), "doc.qmd", True, os.path.join("sub", "doc.qmd"), id="same-in-dir"),
+        pytest.param(
+            os.path.join("sub", "doc.qmd"),
+            os.path.join("sub", "doc.qmd"),
+            True,
+            os.path.join("sub", "doc.qmd"),
+            id="same-from-cwd",
+        ),
+        pytest.param("sub", "nb.ipynb", False, os.path.join("sub", "nb.ipynb"), id="notebook-in-directory"),
     ],
 )
-def test_deploy_quarto_entrypoint(tmp_path, monkeypatch, args, expected_path):
-    # Regression test for #824: --entrypoint names the document to deploy, so callers can
-    # pass it to `deploy quarto` the same way they do to the other deploy commands.
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "doc.qmd").write_text("# Hello\n")
-    (tmp_path / "sub").mkdir()
-    (tmp_path / "sub" / "doc.qmd").write_text("# Hello\n")
+def test_resolve_entrypoint_target(entrypoint_content, path, entrypoint, allow_directory, expected):
+    from rsconnect.main import resolve_entrypoint_target
 
+    assert resolve_entrypoint_target(path, entrypoint, "FILE_OR_DIRECTORY", allow_directory) == expected
+
+
+@pytest.mark.parametrize(
+    ("path", "entrypoint", "allow_directory", "message"),
+    [
+        pytest.param(None, None, True, "Missing argument 'FILE'", id="neither"),
+        pytest.param(".", "missing.qmd", True, "The entrypoint 'missing.qmd' does not exist in '.'", id="missing"),
+        pytest.param(".", "sub", True, "The entrypoint 'sub' does not exist in '.'", id="entrypoint-is-directory"),
+        pytest.param("doc.qmd", "other.qmd", True, "The entrypoint 'other.qmd' is not the document", id="different"),
+        pytest.param("sub", None, False, "'sub' is a directory. Give the document as FILE", id="directory-only"),
+    ],
+)
+def test_resolve_entrypoint_target_errors(entrypoint_content, path, entrypoint, allow_directory, message):
+    from rsconnect.main import resolve_entrypoint_target
+
+    with pytest.raises(click.UsageError, match=re.escape(message)):
+        resolve_entrypoint_target(path, entrypoint, "FILE", allow_directory)
+
+
+@pytest.mark.parametrize(
+    ("command", "document", "reached", "received"),
+    [
+        pytest.param(["deploy", "quarto"], "doc.qmd", "rsconnect.main.quarto_inspect", 1, id="deploy-quarto"),
+        pytest.param(
+            ["write-manifest", "quarto"], "doc.qmd", "rsconnect.main.quarto_inspect", 1, id="write-manifest-quarto"
+        ),
+        pytest.param(
+            ["deploy", "notebook", "--static"], "nb.ipynb", "rsconnect.main.RSConnectExecutor", "path", id="deploy-nb"
+        ),
+        pytest.param(
+            ["write-manifest", "notebook"],
+            "nb.ipynb",
+            "rsconnect.main.validate_file_is_notebook",
+            0,
+            id="write-manifest-notebook",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        pytest.param(["--entrypoint", "{doc}"], "{doc}", id="entrypoint-only"),
+        pytest.param(["-e", "{doc}", "sub"], os.path.join("sub", "{doc}"), id="directory-and-entrypoint"),
+    ],
+)
+def test_document_commands_accept_entrypoint(entrypoint_content, command, document, reached, received, args, expected):
+    # Regression test for #824: --entrypoint names the document, so callers can pass it to
+    # these commands the same way they do to the other deploy commands.
+    args = [each.format(doc=document) for each in args]
     with (
         mock.patch("rsconnect.main.which_quarto", return_value="quarto"),
-        mock.patch("rsconnect.main.quarto_inspect", return_value={"engines": ["markdown"]}) as inspect,
-        mock.patch(
-            "rsconnect.main.RSConnectExecutor", side_effect=RSConnectException("deployment reached")
-        ) as executor,
+        mock.patch("rsconnect.main.which_python", return_value=sys.executable),
+        mock.patch(reached, side_effect=RSConnectException("document reached")) as target,
     ):
-        result = CliRunner().invoke(cli, ["deploy", "quarto", "--exclude-renv", *args])
+        result = CliRunner().invoke(cli, [*command, *args])
 
-    assert "deployment reached" in result.output, result.output
-    assert inspect.call_args.args[1] == expected_path
-    assert executor.call_args.kwargs["path"] == expected_path
+    assert "document reached" in result.output, result.output
+    call = target.call_args
+    actual = call.kwargs[received] if isinstance(received, str) else call.args[received]
+    assert actual == expected.format(doc=document)
 
 
-@pytest.mark.parametrize(
-    ("args", "message"),
-    [
-        pytest.param(
-            ["--entrypoint", "missing.qmd"], "The entrypoint 'missing.qmd' does not exist in '.'", id="missing"
-        ),
-        pytest.param(
-            ["--entrypoint", "other.qmd", "doc.qmd"],
-            "The entrypoint 'other.qmd' is not the document 'doc.qmd'",
-            id="different-document",
-        ),
-        pytest.param(["--server", "http://fake_server"], "Missing argument 'FILE_OR_DIRECTORY'", id="neither"),
-    ],
-)
-def test_deploy_quarto_entrypoint_errors(tmp_path, monkeypatch, args, message):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "doc.qmd").write_text("# Hello\n")
-    (tmp_path / "other.qmd").write_text("# Other\n")
-
-    with mock.patch("rsconnect.main.quarto_inspect") as inspect:
-        result = CliRunner().invoke(cli, ["deploy", "quarto", *args])
+@pytest.mark.parametrize("command", [["deploy", "notebook"], ["write-manifest", "notebook"]])
+def test_notebook_commands_reject_directory_without_entrypoint(entrypoint_content, command):
+    result = CliRunner().invoke(cli, [*command, "sub"])
 
     assert result.exit_code != 0
-    assert message in result.output
-    inspect.assert_not_called()
+    assert "'sub' is a directory." in result.output

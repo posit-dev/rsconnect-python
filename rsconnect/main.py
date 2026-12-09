@@ -2213,6 +2213,46 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
         )
 
 
+def resolve_entrypoint_target(path: str | None, entrypoint: str | None, argument: str, allow_directory: bool) -> str:
+    """The document (or, with allow_directory, the project directory) that a document command acts on.
+
+    `--entrypoint` names a document relative to the positional path (default: the current
+    directory), so `deploy quarto DIR --entrypoint doc.qmd` is the same as `deploy quarto DIR/doc.qmd`.
+    When the positional path is itself a document, `--entrypoint` must name that same document.
+
+    :param argument: the positional argument's name in help, for messages.
+    :param allow_directory: whether the positional path may be a directory without `--entrypoint`.
+    """
+    if entrypoint is None:
+        if path is None:
+            raise click.UsageError(f"Missing argument '{argument}'.")
+        if isdir(path) and not allow_directory:
+            raise click.UsageError(
+                f"'{path}' is a directory. Give the document as {argument}, or name it with --entrypoint."
+            )
+        return path
+
+    if path is None:
+        path = "."
+
+    if isdir(path):
+        document = join(path, entrypoint)
+        if not os.path.isfile(document):
+            raise click.UsageError(
+                f"The entrypoint '{entrypoint}' does not exist in '{path}'. "
+                f"Give --entrypoint as the path of the document relative to {argument}."
+            )
+        return os.path.normpath(document)
+
+    candidates = [join(dirname(path), entrypoint), entrypoint]
+    if not any(os.path.isfile(each) and os.path.samefile(each, path) for each in candidates):
+        raise click.UsageError(
+            f"The entrypoint '{entrypoint}' is not the document '{path}'. "
+            f"Give either the document or its directory as {argument}, with --entrypoint naming the document."
+        )
+    return path
+
+
 # noinspection SpellCheckingInspection,DuplicatedCode
 @deploy.command(
     name="notebook",
@@ -2221,6 +2261,9 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
         "Deploy a Jupyter notebook to Posit Connect or Posit Connect Cloud. This may be done by "
         "source or as a static HTML page. If the notebook is deployed as a static HTML page "
         "(--static), it cannot be scheduled or rerun on the Connect server."
+        "\n\n"
+        "FILE is the path to the notebook. With --entrypoint, FILE may instead be the directory containing "
+        "the notebook, and defaults to the current directory."
     ),
     no_args_is_help=True,
 )
@@ -2230,6 +2273,14 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
 @connect_cloud_args
 @connect_cloud_account_arg
 @runtime_environment_args
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The notebook to deploy, relative to FILE. "
+        "'deploy notebook DIR --entrypoint nb.ipynb' deploys the same content as 'deploy notebook DIR/nb.ipynb'."
+    ),
+)
 @click.option(
     "--static",
     "-S",
@@ -2282,7 +2333,7 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
 @click.option(
     "--hide-tagged-input", is_flag=True, default=False, help="Hide input code cells with the 'hide_input' tag"
 )
-@click.argument("file", type=click.Path(exists=True, dir_okay=False, file_okay=True))
+@click.argument("file", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -2314,7 +2365,7 @@ def deploy_notebook(
     force_generate: bool,
     requirements_file: str | None,
     verbose: int,
-    file: str,
+    file: str | None,
     extra_files: tuple[str, ...],
     hide_all_input: bool,
     hide_tagged_input: bool,
@@ -2328,11 +2379,14 @@ def deploy_notebook(
     visibility: str | None = None,
     no_verify: bool = False,
     package_installer: PackageInstaller | None = None,
+    entrypoint: str | None = None,
     metadata: tuple[str, ...] = tuple(),
     no_metadata: bool = False,
 ):
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
+
+    file = resolve_entrypoint_target(file, entrypoint, "FILE", False)
 
     # TODO: This used to save a value in kwargs["extra_files"] which would get passed to
     # the executor and stored there, but it looks like that value was never read.
@@ -3114,39 +3168,6 @@ def deploy_git(
     ce.emit_content_url()
 
 
-def resolve_quarto_target(file_or_directory: str | None, entrypoint: str | None) -> str:
-    """The Quarto document or project directory that `deploy quarto` deploys.
-
-    `--entrypoint` names a document relative to FILE_OR_DIRECTORY (default: the current
-    directory), so `deploy quarto DIR --entrypoint doc.qmd` is the same as `deploy quarto DIR/doc.qmd`.
-    When FILE_OR_DIRECTORY is itself a document, `--entrypoint` must name that same document.
-    """
-    if entrypoint is None:
-        if file_or_directory is None:
-            raise click.UsageError("Missing argument 'FILE_OR_DIRECTORY'.")
-        return file_or_directory
-
-    if file_or_directory is None:
-        file_or_directory = "."
-
-    if isdir(file_or_directory):
-        document = join(file_or_directory, entrypoint)
-        if not os.path.isfile(document):
-            raise RSConnectException(
-                f"The entrypoint '{entrypoint}' does not exist in '{file_or_directory}'. "
-                "Give --entrypoint as the path of a Quarto document relative to FILE_OR_DIRECTORY."
-            )
-        return os.path.normpath(document)
-
-    candidates = [join(dirname(file_or_directory), entrypoint), entrypoint]
-    if not any(os.path.isfile(each) and os.path.samefile(each, file_or_directory) for each in candidates):
-        raise RSConnectException(
-            f"The entrypoint '{entrypoint}' is not the document '{file_or_directory}'. "
-            "Give either the document or its directory as FILE_OR_DIRECTORY, with --entrypoint naming the document."
-        )
-    return file_or_directory
-
-
 # noinspection SpellCheckingInspection,DuplicatedCode
 @deploy.command(
     name="quarto",
@@ -3281,7 +3302,7 @@ def deploy_quarto(
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
 
-    file_or_directory = resolve_quarto_target(file_or_directory, entrypoint)
+    file_or_directory = resolve_entrypoint_target(file_or_directory, entrypoint, "FILE_OR_DIRECTORY", True)
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):
@@ -4058,6 +4079,17 @@ def write_manifest():
         "Create a manifest.json file for a Jupyter notebook for later deployment. "
         'This will create an environment file ("requirements.txt") if one does '
         "not exist. All files are created in the same directory as the notebook file."
+        "\n\n"
+        "FILE is the path to the notebook. With --entrypoint, FILE may instead be the directory containing "
+        "the notebook, and defaults to the current directory."
+    ),
+)
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The notebook to write a manifest for, relative to FILE. "
+        "'write-manifest notebook DIR --entrypoint nb.ipynb' is the same as 'write-manifest notebook DIR/nb.ipynb'."
     ),
 )
 @click.option("--overwrite", "-o", is_flag=True, help="Overwrite manifest.json, if it exists.")
@@ -4101,7 +4133,7 @@ def write_manifest():
 @click.option("--hide-all-input", is_flag=True, default=None, help="Hide all input cells when rendering output")
 @click.option("--hide-tagged-input", is_flag=True, default=None, help="Hide input code cells with the 'hide_input' tag")
 @click.option("--verbose", "-v", "verbose", is_flag=True, help="Print detailed messages")
-@click.argument("file", type=click.Path(exists=True, dir_okay=False, file_okay=True))
+@click.argument("file", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -4116,7 +4148,7 @@ def write_manifest_notebook(
     override_python_version: str | None,
     force_generate: bool,
     verbose: int,
-    file: str,
+    file: str | None,
     extra_files: tuple[str, ...],
     image: str | None,
     disable_env_management: bool | None,
@@ -4127,9 +4159,11 @@ def write_manifest_notebook(
     hide_tagged_input: bool | None = None,
     package_installer: PackageInstaller | None = None,
     requirements_file: str | None = None,
+    entrypoint: str | None = None,
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
+    file = resolve_entrypoint_target(file, entrypoint, "FILE", False)
     with cli_feedback("Checking arguments"):
         validate_file_is_notebook(file)
 
@@ -4326,6 +4360,15 @@ def write_manifest_voila(
         "as the project."
         "\n\n"
         "FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project."
+        " It defaults to the current directory when --entrypoint is given."
+    ),
+)
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The Quarto document to write a manifest for, relative to FILE_OR_DIRECTORY. "
+        "'write-manifest quarto DIR --entrypoint doc.qmd' is the same as 'write-manifest quarto DIR/doc.qmd'."
     ),
 )
 @click.option("--overwrite", "-o", is_flag=True, help="Overwrite manifest.json, if it exists.")
@@ -4383,7 +4426,7 @@ def write_manifest_voila(
     help=("Select the Python package installer for installs in the manifest. By default, behavior is server-driven."),
 )
 @click.option("--verbose", "-v", "verbose", is_flag=True, help="Print detailed messages")
-@click.argument("file_or_directory", type=click.Path(exists=True, dir_okay=True, file_okay=True))
+@click.argument("file_or_directory", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -4400,7 +4443,7 @@ def write_manifest_quarto(
     override_python_version: str | None,
     force_generate: bool,
     verbose: int,
-    file_or_directory: str,
+    file_or_directory: str | None,
     extra_files: tuple[str, ...],
     image: str | None,
     disable_env_management: bool | None,
@@ -4409,9 +4452,12 @@ def write_manifest_quarto(
     exclude_renv: bool,
     package_installer: PackageInstaller | None,
     requirements_file: str | None,
+    entrypoint: str | None = None,
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
+
+    file_or_directory = resolve_entrypoint_target(file_or_directory, entrypoint, "FILE_OR_DIRECTORY", True)
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):

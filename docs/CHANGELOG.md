@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `deploy quarto` accepts `--entrypoint`, like the other deploy commands. `deploy quarto DIR --entrypoint doc.qmd` deploys the same content as `deploy quarto DIR/doc.qmd`, and FILE_OR_DIRECTORY defaults to the current directory when `--entrypoint` is given. [#824](https://github.com/posit-dev/rsconnect-python/issues/824)
+- `deploy quarto`, `deploy notebook`, `write-manifest quarto`, and `write-manifest notebook` accept `--entrypoint`, like the other deploy commands. `deploy quarto DIR --entrypoint doc.qmd` deploys the same content as `deploy quarto DIR/doc.qmd`, and the positional path defaults to the current directory when `--entrypoint` is given. [#824](https://github.com/posit-dev/rsconnect-python/issues/824)
 
 ### Fixed
 
