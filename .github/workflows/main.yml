@@ -218,7 +218,7 @@ jobs:
       - run: uv sync --python ${{ env.python-version }} --group test
       - run: uv run --no-sync rsconnect version
       - name: Run integration tests
-        uses: posit-dev/with-connect@3f3b8de231f875b003101d6d52938a54f8a43676 # npr-79 (posit-dev/with-connect#80)
+        uses: posit-dev/with-connect@0783dabdd24e360e985a4588ce1239c3dc31c542 # main
         with:
           version: ${{ matrix.version }}
           # License file valid until 2026-12-05
