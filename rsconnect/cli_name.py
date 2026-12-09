@@ -105,15 +105,23 @@ class _CLINameText:
         vars(obj)[self.key] = value
 
 
-class RSConnectCommand(click.Command):
+# The descriptors live on mixins listed before the Click class, so that they
+# take precedence over the plain attributes Click assigns in ``__init__``.
+class _CommandHelp:
+    help = _CLINameText()
+    short_help = _CLINameText()
+    epilog = _CLINameText()
+
+
+class _OptionHelp:
+    help = _CLINameText()
+
+
+class RSConnectCommand(_CommandHelp, click.Command):
     """A command whose help strings may use the ``{cli}`` placeholder."""
 
-    help = _CLINameText()  # pyright: ignore[reportAssignmentType]
-    short_help = _CLINameText()  # pyright: ignore[reportAssignmentType]
-    epilog = _CLINameText()  # pyright: ignore[reportAssignmentType]
 
-
-class RSConnectGroup(click.Group):
+class RSConnectGroup(_CommandHelp, click.Group):
     """A group whose help strings may use the ``{cli}`` placeholder.
 
     Commands and groups created from it with ``@group.command()`` and
@@ -123,15 +131,9 @@ class RSConnectGroup(click.Group):
     command_class = RSConnectCommand
     group_class = type
 
-    help = _CLINameText()  # pyright: ignore[reportAssignmentType]
-    short_help = _CLINameText()  # pyright: ignore[reportAssignmentType]
-    epilog = _CLINameText()  # pyright: ignore[reportAssignmentType]
 
-
-class RSConnectOption(click.Option):
+class RSConnectOption(_OptionHelp, click.Option):
     """An option whose help may use the ``{cli}`` placeholder: pass ``cls=RSConnectOption``."""
-
-    help = _CLINameText()  # pyright: ignore[reportAssignmentType]
 
 
 class RSConnectRootGroup(RSConnectGroup):
