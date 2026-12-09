@@ -38,25 +38,13 @@ from typing import (
 from collections.abc import Callable, Iterator, Sequence
 from urllib.parse import urlsplit
 
+from . import entrypoint as entrypoints
 from . import metadata
 
 from .environment import Environment, list_environment_dirs, is_environment_dir
 from .environment_node import NodeEnvironment
 from .environment_r import REnvironment
 
-from .entrypoint import MULTI_NOTEBOOK_EXC_MSG, guess_deploy_dir, resolve_entrypoint
-
-# The entrypoint helpers lived in this module before entrypoint.py; they stay importable from here.
-from .entrypoint import (
-    abs_entrypoint as abs_entrypoint,
-    get_default_entrypoint as get_default_entrypoint,
-    get_default_node_entrypoint as get_default_node_entrypoint,
-    infer_entrypoint as infer_entrypoint,
-    infer_entrypoint_candidates as infer_entrypoint_candidates,
-    resolve_shiny_express_entrypoint as resolve_shiny_express_entrypoint,
-    validate_entry_point as validate_entry_point,
-    validate_node_entry_point as validate_node_entry_point,
-)
 from .exception import RSConnectException
 from .log import VERBOSE, logger, warn_user
 from .models import AppMode, AppModes, GlobSet
@@ -1208,7 +1196,7 @@ def create_html_manifest(
     if not path:
         raise RSConnectException("A valid path must be provided.")
     extra_files = list(extra_files) if extra_files else []
-    deploy_dir, entrypoint = resolve_entrypoint(AppModes.STATIC, path, entrypoint)
+    deploy_dir, entrypoint = entrypoints.resolve(AppModes.STATIC, path, entrypoint)
 
     extra_files = validate_extra_files(deploy_dir, extra_files, use_abspath=True)
     excludes = list(excludes) if excludes else []
@@ -1876,6 +1864,28 @@ def validate_manifest_file(file_or_directory: str) -> str:
     return file_or_directory
 
 
+# The entrypoint helpers lived in this module before entrypoint.py; these names stay importable from here.
+MULTI_NOTEBOOK_EXC_MSG = entrypoints.MULTI_NOTEBOOK_EXC_MSG
+guess_deploy_dir = entrypoints.deploy_dir
+resolve_shiny_express_entrypoint = entrypoints.shiny_express
+
+
+def get_default_entrypoint(directory: str | Path) -> str:
+    return entrypoints.resolve(AppModes.PYTHON_API, str(directory)).entrypoint
+
+
+def validate_entry_point(entry_point: str | None, directory: str) -> str:
+    return entrypoints.resolve(AppModes.PYTHON_API, directory, entry_point).entrypoint
+
+
+def get_default_node_entrypoint(directory: str | Path) -> str:
+    return entrypoints.resolve(AppModes.NODE_JS, str(directory)).entrypoint
+
+
+def validate_node_entry_point(entry_point: str | None, directory: str) -> str:
+    return entrypoints.resolve(AppModes.NODE_JS, directory, entry_point).entrypoint
+
+
 def _warn_on_ignored_entrypoint(entrypoint: str | None) -> None:
     if entrypoint:
         warn_user("    Warning: entrypoint will not be used or considered for multi-notebook mode.")
@@ -2055,13 +2065,13 @@ def create_voila_manifest(
     extra_files = list(extra_files) if extra_files else []
     if multi_notebook:
         # Multi-notebook mode ignores the entrypoint, but a path or entrypoint that does not exist is still an error.
-        guess_deploy_dir(path, entrypoint)
+        entrypoints.deploy_dir(path, entrypoint)
         if not isdir(path):
-            raise RSConnectException(MULTI_NOTEBOOK_EXC_MSG)
+            raise RSConnectException(entrypoints.MULTI_NOTEBOOK_EXC_MSG)
         _warn_on_ignored_entrypoint(entrypoint)
         deploy_dir = entrypoint = abspath(path)
     else:
-        deploy_dir, entrypoint = resolve_entrypoint(AppModes.JUPYTER_VOILA, path, entrypoint)
+        deploy_dir, entrypoint = entrypoints.resolve(AppModes.JUPYTER_VOILA, path, entrypoint)
     extra_files = validate_extra_files(deploy_dir, extra_files, use_abspath=True)
     excludes = list(excludes) if excludes else []
     excludes.extend([environment.filename, "manifest.json"])
