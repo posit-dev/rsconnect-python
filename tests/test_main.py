@@ -3326,3 +3326,63 @@ class TestGenerateGitTitle:
 
         result = _generate_git_title("https://github.com/user/myrepo/", "subdir")
         assert result == "myrepo/subdir"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_path"),
+    [
+        pytest.param(["doc.qmd"], "doc.qmd", id="positional-only"),
+        pytest.param(["--entrypoint", "doc.qmd"], "doc.qmd", id="entrypoint-only"),
+        pytest.param(["--entrypoint", "doc.qmd", "."], "doc.qmd", id="directory-and-entrypoint"),
+        pytest.param(["--entrypoint", "doc.qmd", "sub"], os.path.join("sub", "doc.qmd"), id="subdirectory"),
+        pytest.param(["--entrypoint", "doc.qmd", "doc.qmd"], "doc.qmd", id="same-document"),
+        pytest.param(["-e", "doc.qmd", os.path.join("sub", "doc.qmd")], os.path.join("sub", "doc.qmd"), id="short"),
+    ],
+)
+def test_deploy_quarto_entrypoint(tmp_path, monkeypatch, args, expected_path):
+    # Regression test for #824: --entrypoint names the document to deploy, so callers can
+    # pass it to `deploy quarto` the same way they do to the other deploy commands.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "doc.qmd").write_text("# Hello\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "doc.qmd").write_text("# Hello\n")
+
+    with (
+        mock.patch("rsconnect.main.which_quarto", return_value="quarto"),
+        mock.patch("rsconnect.main.quarto_inspect", return_value={"engines": ["markdown"]}) as inspect,
+        mock.patch(
+            "rsconnect.main.RSConnectExecutor", side_effect=RSConnectException("deployment reached")
+        ) as executor,
+    ):
+        result = CliRunner().invoke(cli, ["deploy", "quarto", "--exclude-renv", *args])
+
+    assert "deployment reached" in result.output, result.output
+    assert inspect.call_args.args[1] == expected_path
+    assert executor.call_args.kwargs["path"] == expected_path
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        pytest.param(
+            ["--entrypoint", "missing.qmd"], "The entrypoint 'missing.qmd' does not exist in '.'", id="missing"
+        ),
+        pytest.param(
+            ["--entrypoint", "other.qmd", "doc.qmd"],
+            "The entrypoint 'other.qmd' is not the document 'doc.qmd'",
+            id="different-document",
+        ),
+        pytest.param(["--server", "http://fake_server"], "Missing argument 'FILE_OR_DIRECTORY'", id="neither"),
+    ],
+)
+def test_deploy_quarto_entrypoint_errors(tmp_path, monkeypatch, args, message):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "doc.qmd").write_text("# Hello\n")
+    (tmp_path / "other.qmd").write_text("# Other\n")
+
+    with mock.patch("rsconnect.main.quarto_inspect") as inspect:
+        result = CliRunner().invoke(cli, ["deploy", "quarto", *args])
+
+    assert result.exit_code != 0
+    assert message in result.output
+    inspect.assert_not_called()

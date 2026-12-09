@@ -3114,6 +3114,39 @@ def deploy_git(
     ce.emit_content_url()
 
 
+def resolve_quarto_target(file_or_directory: str | None, entrypoint: str | None) -> str:
+    """The Quarto document or project directory that `deploy quarto` deploys.
+
+    `--entrypoint` names a document relative to FILE_OR_DIRECTORY (default: the current
+    directory), so `deploy quarto DIR --entrypoint doc.qmd` is the same as `deploy quarto DIR/doc.qmd`.
+    When FILE_OR_DIRECTORY is itself a document, `--entrypoint` must name that same document.
+    """
+    if entrypoint is None:
+        if file_or_directory is None:
+            raise click.UsageError("Missing argument 'FILE_OR_DIRECTORY'.")
+        return file_or_directory
+
+    if file_or_directory is None:
+        file_or_directory = "."
+
+    if isdir(file_or_directory):
+        document = join(file_or_directory, entrypoint)
+        if not os.path.isfile(document):
+            raise RSConnectException(
+                f"The entrypoint '{entrypoint}' does not exist in '{file_or_directory}'. "
+                "Give --entrypoint as the path of a Quarto document relative to FILE_OR_DIRECTORY."
+            )
+        return os.path.normpath(document)
+
+    candidates = [join(dirname(file_or_directory), entrypoint), entrypoint]
+    if not any(os.path.isfile(each) and os.path.samefile(each, file_or_directory) for each in candidates):
+        raise RSConnectException(
+            f"The entrypoint '{entrypoint}' is not the document '{file_or_directory}'. "
+            "Give either the document or its directory as FILE_OR_DIRECTORY, with --entrypoint naming the document."
+        )
+    return file_or_directory
+
+
 # noinspection SpellCheckingInspection,DuplicatedCode
 @deploy.command(
     name="quarto",
@@ -3124,6 +3157,7 @@ def deploy_git(
         "and included in the deployment if one does not already exist."
         "\n\n"
         "FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project."
+        " It defaults to the current directory when --entrypoint is given."
     ),
     no_args_is_help=True,
 )
@@ -3133,6 +3167,14 @@ def deploy_git(
 @connect_cloud_args
 @connect_cloud_account_arg
 @runtime_environment_args
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The Quarto document to deploy, relative to FILE_OR_DIRECTORY. "
+        "'deploy quarto DIR --entrypoint doc.qmd' deploys the same content as 'deploy quarto DIR/doc.qmd'."
+    ),
+)
 @click.option(
     "--exclude",
     "-x",
@@ -3187,7 +3229,7 @@ def deploy_git(
     type=click.Choice(PackageInstaller),
     help=("Select the Python package installer for installs in the manifest. By default, behavior is server-driven."),
 )
-@click.argument("file_or_directory", type=click.Path(exists=True, dir_okay=True, file_okay=True))
+@click.argument("file_or_directory", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -3220,7 +3262,7 @@ def deploy_quarto(
     force_generate: bool,
     requirements_file: str | None,
     verbose: int,
-    file_or_directory: str,
+    file_or_directory: str | None,
     extra_files: Sequence[str],
     env_vars: dict[str, str],
     image: str | None,
@@ -3231,12 +3273,15 @@ def deploy_quarto(
     no_verify: bool,
     draft: bool,
     package_installer: PackageInstaller | None,
+    entrypoint: str | None = None,
     visibility: str | None = None,
     metadata: tuple[str, ...] = tuple(),
     no_metadata: bool = False,
 ):
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
+
+    file_or_directory = resolve_quarto_target(file_or_directory, entrypoint)
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):
