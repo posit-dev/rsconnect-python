@@ -2178,7 +2178,7 @@ class TestMain:
                 ],
             )
             assert result.exit_code == 1, result.output
-            assert "`rsconnect add` requires" in result.output
+            assert "`rsconnect server add` requires" in result.output
         finally:
             if original_api_key_value:
                 os.environ["CONNECT_API_KEY"] = original_api_key_value

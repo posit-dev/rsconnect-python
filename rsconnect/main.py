@@ -142,6 +142,7 @@ from .pyproject import (
     resolve_pyproject_deploy_target,
 )
 from .utils_package import fix_starlette_requirements
+from .prog import ProgCommand, ProgOption, ProgRootGroup, invoked_command, prog_command
 
 T = TypeVar("T")
 P = ParamSpec("P")
@@ -171,6 +172,11 @@ def cli_exception_handler(func: Callable[P, T]) -> Callable[P, T]:
         return result
 
     return wrapper
+
+
+def requires_connect_server() -> RSConnectException:
+    """The error for a command that works only with Posit Connect, naming it the way the user invoked it."""
+    return RSConnectException("`%s` requires a Posit Connect server." % invoked_command())
 
 
 # Parameters whose values are credentials and must not reach the verbose log.
@@ -843,7 +849,7 @@ def runtime_environment_args(func: Callable[P, T]) -> Callable[P, T]:
     return wrapper
 
 
-class ServerAliasHidingGroup(click.Group):
+class ServerAliasHidingGroup(ProgRootGroup):
     """Root command group that omits the server-management commands from the
     top-level ``--help`` listing.
 
@@ -871,8 +877,8 @@ def cli(future: bool):
     Connect, Posit Connect Cloud, and shinyapps.io.
 
     The tool supports the notion of a simple nickname that represents the
-    information needed to interact with a deployment target.  Use the add, list and
-    remove commands to manage these nicknames.
+    information needed to interact with a deployment target.  Use the server add,
+    server list, and server remove commands to manage these nicknames.
 
     The information about an instance of Posit Connect includes its URL, the
     API key needed to authenticate against that instance, a flag that notes whether
@@ -1113,8 +1119,9 @@ def add(
 
     if not server and not connect_cloud and not any([token, secret, account]):
         raise RSConnectException(
-            "`rsconnect add` requires -s/--server (for Posit Connect or Posit Connect Cloud), "
+            "`%s` requires -s/--server (for Posit Connect or Posit Connect Cloud), "
             "--connect-cloud, or -A/--account, -T/--token, and -S/--secret (for shinyapps.io)."
+            % prog_command("server add")
         )
 
     validation.validate_connection_options(
@@ -1263,7 +1270,7 @@ def list_servers(verbose: int):
         click.echo("Server information from %s" % server_store.get_path())
 
         if not servers:
-            click.echo("No servers are saved. To add a server, see `rsconnect add --help`.")
+            click.echo("No servers are saved. To add a server, see `%s --help`." % prog_command("server add"))
         else:
             click.echo()
             for server in servers:
@@ -1330,7 +1337,7 @@ def details(
 
     ce = RSConnectExecutor(ctx, name, server, api_key, snowflake_connection_name, insecure, cacert).validate_server()
     if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-        raise RSConnectException("`rsconnect details` requires a Posit Connect server.")
+        raise requires_connect_server()
 
     click.echo("    Posit Connect URL: %s" % ce.remote_server.url)
 
@@ -1489,11 +1496,15 @@ def remove(
     if message:
         click.echo(message)
         if removed_was_default:
-            click.echo("Note: the removed server was the default. Use `rsconnect server set-default` to set a new one.")
+            click.echo(
+                "Note: the removed server was the default. Use `%s` to set a new one."
+                % prog_command("server set-default")
+            )
 
 
 @click.command(
     "set-default",
+    cls=ProgCommand,
     short_help="Set an already-saved server as the default.",
     help=(
         "Mark an already-saved server as the default. The default is used when no target "
@@ -1801,7 +1812,7 @@ def login(
         "Remove locally-stored OAuth credentials for a Posit Connect server. "
         "The server is identified by a positional SERVER argument, -s/--server, or -n/--name. "
         "The server entry is preserved (for re-login without re-registration); "
-        "use 'rsconnect remove' to delete the entry entirely."
+        "use '{prog} server remove' to delete the entry entirely."
     ),
     no_args_is_help=True,
 )
@@ -1839,7 +1850,8 @@ def logout(
 
     if not entry or not entry.get("oauth_client_id"):
         raise RSConnectException(
-            "This server was not added with 'rsconnect login'. Use 'rsconnect remove' to delete it."
+            "This server was not added with '%s'. Use '%s' to delete it."
+            % (prog_command("login"), prog_command("server remove"))
         )
 
     server_url = entry["url"]
@@ -1861,12 +1873,12 @@ TOKEN_EXIT_LOGIN_REQUIRED = 4
 @cli.command(
     short_help="Print an OAuth access token for a Posit Connect server.",
     help=(
-        "Print the OAuth access token stored by 'rsconnect login' for a Posit Connect server, so other tools "
+        "Print the OAuth access token stored by '{prog} login' for a Posit Connect server, so other tools "
         "can make API requests as you with 'Authorization: Bearer <token>'.\n\n"
         "The token is printed as is, without contacting the server. When the server rejects it with a 401, "
         "run the command again with --refresh to get a new one, then retry the request. Concurrent refreshes "
         "are safe: if another process has already refreshed, its token is printed.\n\n"
-        "Only tokens from 'rsconnect login' are printed, never API keys. The command never prompts.\n\n"
+        "Only tokens from '{prog} login' are printed, never API keys. The command never prompts.\n\n"
         "Output: the bare token, or with --format json an object with the keys access_token, token_type "
         '("Bearer"), and server. Nothing is printed on stdout on failure.\n\n'
         "Exit status: 0 on success; 4 when you need to log in again (no stored OAuth credentials, or the "
@@ -1900,9 +1912,7 @@ def token(
         stored_tokens,
     )
 
-    # Name the login command the way the user invoked this one, which differs
-    # when another CLI mounts these commands (e.g. `posit connect token`).
-    login_command = "%s login" % ctx.command_path.rsplit(" ", 1)[0]
+    login_command = prog_command("login")
 
     def fail(message: str, exit_code: int = 1) -> Never:
         click.secho("Error: %s" % message, fg="bright_red", err=True)
@@ -2094,8 +2104,8 @@ def quickstart(
         if not (api_key or resolved.api_key or resolved.oauth_client_id):
             warn_user(
                 "Warning: Could not check the Connect server's Python settings: "
-                "No Connect credentials are available; use --api-key or log in with rsconnect login.\n"
-                "Server compatibility was not checked."
+                "No Connect credentials are available; use --api-key or log in with %s.\n"
+                "Server compatibility was not checked." % prog_command("login")
             )
             return None, "fallback"
 
@@ -2253,12 +2263,13 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
 @click.option(
     "--requirements-file",
     "-r",
+    cls=ProgOption,
     type=click.Path(dir_okay=False),
     default="requirements.txt",
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -2460,12 +2471,13 @@ def deploy_notebook(
 @click.option(
     "--requirements-file",
     "-r",
+    cls=ProgOption,
     type=click.Path(dir_okay=False),
     default="requirements.txt",
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -2788,7 +2800,7 @@ def deploy_bundle(
     help=(
         "Deploy content described by a project's pyproject.toml. The given directory must contain "
         "a pyproject.toml with a [tool.posit.connect] table specifying app_mode and entrypoint. "
-        "Designed as the deploy partner for projects scaffolded by 'rsconnect quickstart'."
+        "Designed as the deploy partner for projects scaffolded by '{prog} quickstart'."
     ),
     no_args_is_help=True,
 )
@@ -2855,7 +2867,9 @@ def deploy_pyproject(
     output_params(ctx, locals().items())
 
     def quickstart_hint() -> str:
-        return "To create a new project with this section already populated, run: rsconnect quickstart --help"
+        return "To create a new project with this section already populated, run: %s --help" % prog_command(
+            "quickstart"
+        )
 
     pyproject_path = Path(directory) / "pyproject.toml"
     try:
@@ -3160,12 +3174,13 @@ def deploy_git(
 @click.option(
     "--requirements-file",
     "-r",
+    cls=ProgOption,
     type=click.Path(dir_okay=False),
     default="requirements.txt",
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -3644,11 +3659,12 @@ def generate_deploy_python(
     @click.option(
         "--requirements-file",
         "-r",
+        cls=ProgOption,
         type=click.Path(dir_okay=False),
         help=(
             "Path to requirements file listing the project dependencies. "
             "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-            "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+            "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
             "Must be inside the project directory."
         ),
     )
@@ -3974,7 +3990,7 @@ def deploy_help():
     )
     click.echo("\n".join(textwrap.wrap(text, 79)))
     click.echo()
-    click.echo("    rsconnect deploy manifest [-n <name>|-s <url> -k <key>] <manifest-file>")
+    click.echo("    %s [-n <name>|-s <url> -k <key>] <manifest-file>" % prog_command("deploy manifest"))
     click.echo()
 
 
@@ -4025,11 +4041,12 @@ def write_manifest():
 @click.option(
     "--requirements-file",
     "-r",
+    cls=ProgOption,
     type=click.Path(dir_okay=False),
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -4148,11 +4165,12 @@ def write_manifest_notebook(
 @click.option(
     "--requirements-file",
     "-r",
+    cls=ProgOption,
     type=click.Path(exists=True, dir_okay=False),
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -4307,11 +4325,12 @@ def write_manifest_voila(
 @click.option(
     "--requirements-file",
     "-r",
+    cls=ProgOption,
     type=click.Path(dir_okay=False),
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -4423,7 +4442,7 @@ def write_manifest_quarto(
         "table specifying app_mode and entrypoint. This will also write the environment file the "
         'manifest references (e.g. "requirements.txt"), regenerating it on each run unless it is '
         "itself the requirements source. Designed as the write-manifest partner for projects "
-        "scaffolded by 'rsconnect quickstart'."
+        "scaffolded by '{prog} quickstart'."
     ),
     no_args_is_help=True,
 )
@@ -4464,7 +4483,9 @@ def write_manifest_pyproject(
     output_params(ctx, locals().items())
 
     def quickstart_hint() -> str:
-        return "To create a new project with this section already populated, run: rsconnect quickstart --help"
+        return "To create a new project with this section already populated, run: %s --help" % prog_command(
+            "quickstart"
+        )
 
     pyproject_path = Path(directory) / "pyproject.toml"
     try:
@@ -4730,11 +4751,12 @@ def generate_write_manifest_python(
     @click.option(
         "--requirements-file",
         "-r",
+        cls=ProgOption,
         type=click.Path(dir_okay=False),
         help=(
             "Path to requirements file listing the project dependencies. "
             "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-            "a requirements.txt.lock retrieved with 'rsconnect content get-lockfile' is also supported. "
+            "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
             "Must be inside the project directory."
         ),
     )
@@ -5065,7 +5087,7 @@ def content_search(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content search` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = search_content(
             ce.remote_server, published, unpublished, content_type, r_version, py_version, title_contains, order_by
         )
@@ -5115,7 +5137,7 @@ def content_describe(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content describe` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = get_content(ce.remote_server, guid)
         json.dump(result, sys.stdout, indent=2)
 
@@ -5175,7 +5197,7 @@ def content_bundle_download(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content download-bundle` requires a Posit Connect server.")
+            raise requires_connect_server()
         if exists(output) and not overwrite:
             raise RSConnectException("The output file already exists: %s" % output)
 
@@ -5242,7 +5264,7 @@ def content_get_lockfile(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content get-lockfile` requires a Posit Connect server.")
+            raise requires_connect_server()
         if exists(output) and not overwrite:
             raise RSConnectException("The output file already exists: %s, maybe you want to --overwrite?" % output)
 
@@ -5274,7 +5296,7 @@ def content_get_lockfile(
     metavar="TEXT",
     help=(
         "The GUID of a content item whose lockfile will be used to build the environment. "
-        "If omitted, rsconnect will try to auto-detect the last deployed GUID for the current server "
+        "If omitted, the last deployed GUID for the current server is detected "
         "from local deployment metadata."
     ),
 )
@@ -5297,7 +5319,8 @@ def content_venv(
     uv_path = shutil.which("uv")
     if not uv_path:
         raise RSConnectException(
-            "uv is required for `rsconnect content venv`. make sure it's available in your PATH and try again."
+            "uv is required for `%s`. Make sure it's available in your PATH and try again."
+            % prog_command("content venv")
         )
 
     def _python_version_from_header(header: str | None) -> str:
@@ -5325,7 +5348,7 @@ def content_venv(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content venv` requires a Posit Connect server.")
+            raise requires_connect_server()
 
         guid = guid or _guid_for_current_server(ce.remote_server.url)
         if not guid:
@@ -5375,7 +5398,7 @@ def content_venv(
         "is then dead. A record for a Posit Connect server is kept, because its content still "
         "exists and is still deployable, so the directory can go on deploying to both."
         "\n\n"
-        "FILE_OR_DIRECTORY is the same path you pass to `rsconnect deploy`. It defaults to the "
+        "FILE_OR_DIRECTORY is the same path you pass to `{prog} deploy`. It defaults to the "
         "current directory."
     ),
     no_args_is_help=True,
@@ -5450,8 +5473,9 @@ def content_migrate_to_connect_cloud(
     ).validate_server()
     if not isinstance(ce.remote_server, ConnectCloudServer):
         raise RSConnectException(
-            "`rsconnect content migrate-to-connect-cloud` requires a Posit Connect Cloud account. "
+            "`%s` requires a Posit Connect Cloud account. "
             "Pass --connect-cloud with -A/--account, or -n with a saved Connect Cloud nickname."
+            % prog_command("content migrate-to-connect-cloud")
         )
 
     with cli_feedback("Migrating the deployment record"):
@@ -5509,7 +5533,7 @@ def repository_show(
             logger=None,
         ).validate_server()
         if not isinstance(ce.client, RSConnectClient):
-            raise RSConnectException("`rsconnect content repository show` requires a Posit Connect server.")
+            raise requires_connect_server()
 
         repo_info = ce.client.get_repository(guid)
         if repo_info is None:
@@ -5580,7 +5604,7 @@ def repository_delete(
             logger=None,
         ).validate_server()
         if not isinstance(ce.client, RSConnectClient):
-            raise RSConnectException("`rsconnect content repository delete` requires a Posit Connect server.")
+            raise requires_connect_server()
 
         ce.client.delete_repository(guid)
     click.echo("Git repository configuration removed successfully.")
@@ -5640,7 +5664,7 @@ def repository_redeploy(
             logger=None,
         ).validate_server()
         if not isinstance(ce.client, RSConnectClient):
-            raise RSConnectException("`rsconnect content repository redeploy` requires a Posit Connect server.")
+            raise requires_connect_server()
 
         result = ce.client.create_bundle_from_repository(guid, ref=ref)
 
@@ -5706,7 +5730,7 @@ def add_content_build(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content build add` requires a Posit Connect server.")
+            raise requires_connect_server()
         build_add_content(ce.remote_server, guid)
         if len(guid) == 1:
             logger.info('Added "%s".' % guid[0])
@@ -5769,7 +5793,7 @@ def remove_content_build(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, RSConnectServer):
-            raise RSConnectException("`rsconnect content build rm` requires a Posit Connect server.")
+            raise requires_connect_server()
         guids = build_remove_content(ce.remote_server, guid, all, purge)
         if len(guids) == 1:
             logger.info('Removed "%s".' % guids[0])
@@ -5824,7 +5848,7 @@ def list_content_build(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content build ls` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = build_list_content(ce.remote_server, guid, status)
         json.dump(result, sys.stdout, indent=2)
 
@@ -5869,7 +5893,7 @@ def get_build_history(
         )
         ce.validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content build history` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = build_history(ce.remote_server, guid)
         json.dump(result, sys.stdout, indent=2)
 
@@ -5931,7 +5955,7 @@ def get_build_logs(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect content build logs` requires a Posit Connect server.")
+            raise requires_connect_server()
         for line in emit_build_log(ce.remote_server, guid, format, task_id):
             sys.stdout.write(line)
 
@@ -6017,7 +6041,7 @@ def start_content_build(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("rsconnect content build run` requires a Posit Connect server.")
+            raise requires_connect_server()
         build_start(ce.remote_server, parallelism, aborted, error, running, retry, all, poll_wait, debug, force)
 
 
@@ -6198,7 +6222,7 @@ def environment_list(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect environment list` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = list_environments(ce.remote_server)
         if not result:
             click.echo("No environments found.")
@@ -6239,7 +6263,7 @@ def environment_show(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect environment show` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = get_environment(ce.remote_server, guid)
         json.dump(result, sys.stdout, indent=2)
 
@@ -6334,7 +6358,7 @@ def environment_add(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect environment add` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = create_environment(
             ce.remote_server,
             image=image,
@@ -6443,7 +6467,7 @@ def environment_edit(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect environment edit` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = update_environment(
             ce.remote_server,
             guid=guid,
@@ -6493,7 +6517,7 @@ def environment_remove(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect environment remove` requires a Posit Connect server.")
+            raise requires_connect_server()
         delete_environment(ce.remote_server, guid)
         click.echo("Deleted environment %s." % guid)
 
@@ -6532,7 +6556,7 @@ def integration_list(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration list` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = list_oauth_integrations(ce.remote_server)
         if not result:
             click.echo("No integrations found.")
@@ -6573,7 +6597,7 @@ def integration_show(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration show` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = get_oauth_integration(ce.remote_server, guid)
         json.dump(result, sys.stdout, indent=2)
 
@@ -6626,7 +6650,7 @@ def integration_add(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration add` requires a Posit Connect server.")
+            raise requires_connect_server()
         config_dict: dict[str, object] = dict(config)
         result = create_oauth_integration(
             ce.remote_server,
@@ -6688,7 +6712,7 @@ def integration_edit(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration edit` requires a Posit Connect server.")
+            raise requires_connect_server()
         config_dict: dict[str, object] | None = dict(config) if config else None
         result = update_oauth_integration(
             ce.remote_server,
@@ -6733,7 +6757,7 @@ def integration_remove(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration remove` requires a Posit Connect server.")
+            raise requires_connect_server()
         delete_oauth_integration(ce.remote_server, guid)
         click.echo("Deleted integration %s." % guid)
 
@@ -6772,7 +6796,7 @@ def integration_templates_list(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration templates list` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = list_oauth_templates(ce.remote_server)
         if not result:
             click.echo("No templates found.")
@@ -6812,7 +6836,7 @@ def integration_templates_show(
             logger=None,
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
-            raise RSConnectException("`rsconnect integration templates show` requires a Posit Connect server.")
+            raise requires_connect_server()
         result = get_oauth_template(ce.remote_server, template_id)
         json.dump(result, sys.stdout, indent=2)
 

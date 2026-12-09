@@ -92,6 +92,7 @@ from .models import (
     UserRecord,
     is_content_guid,
 )
+from .prog import prog_command
 from .snowflake import generate_jwt, get_parameters
 from .timeouts import get_task_timeout, get_task_timeout_help_message
 from .utils_package import compare_semvers
@@ -563,7 +564,7 @@ class RSConnectClient(BearerTokenHTTPServer):
         except NotLoggedInError:
             return False
         except InvalidClientError:
-            logger.warning("The OAuth client was deleted on the server; please run `rsconnect login` again.")
+            logger.warning("The OAuth client was deleted on the server; please run `%s` again." % prog_command("login"))
             return False
         except Exception as exc:
             logger.warning("OAuth token refresh failed (%s)." % type(exc).__name__)
@@ -1448,7 +1449,8 @@ class RSConnectExecutor:
             if not is_content_guid(str(self.app_id)):
                 raise RSConnectException(
                     "--app-id must be a content GUID; numeric content IDs are no longer supported. "
-                    "Find the GUID in the content's Info panel in Connect or with `rsconnect content search`."
+                    "Find the GUID in the content's Info panel in Connect or with `%s`."
+                    % prog_command("content search")
                 )
         elif self.ctx is not None and self.ctx.params.get("guid"):
             raise RSConnectException(
@@ -1986,8 +1988,8 @@ for shinyapps.io. See command help for further details."
             self.remote_server.client_id and self.remote_server.client_secret
         ):
             raise RSConnectException(
-                "No Posit Connect Cloud credentials found. Run `rsconnect add -n <nickname> "
-                "-s connect.posit.cloud -A <account>` to log in."
+                "No Posit Connect Cloud credentials found. Run `%s -n <nickname> "
+                "-s connect.posit.cloud -A <account>` to log in." % prog_command("server add")
             )
         with self.client:
             self.client.get_current_user()
@@ -3457,7 +3459,7 @@ class ConnectCloudClient(BearerTokenHTTPServer):
         return True
 
     def _add_command(self, service_account: bool = False) -> str:
-        """The `rsconnect add` invocation that would re-save this credential."""
+        """The `rsconnect server add` invocation that would re-save this credential."""
         from .metadata import ServerStore
 
         server = self._server
@@ -3468,7 +3470,7 @@ class ConnectCloudClient(BearerTokenHTTPServer):
             entry = ServerStore().get_by_name(server.server_name)
             if entry:
                 account = entry.get("connect_cloud_account_name") or account
-        parts = ["rsconnect add --connect-cloud"]
+        parts = [prog_command("server add"), "--connect-cloud"]
         if server.environment != connect_cloud.DEFAULT_ENVIRONMENT:
             # Without the URL, add would authenticate against production.
             parts.append("-s %s" % shlex.quote(server.url))
@@ -3678,8 +3680,8 @@ class ConnectCloudClient(BearerTokenHTTPServer):
         return RSConnectException(
             'The Posit Connect Cloud account "%s" requires single sign-on (SSO). '
             "Client credentials cannot publish to accounts that require SSO. Log in interactively "
-            "with SSO instead: run `rsconnect add --connect-cloud -n <nickname> -A %s` without "
-            "client credentials." % (name, name)
+            "with SSO instead: run `%s --connect-cloud -n <nickname> -A %s` without "
+            "client credentials." % (name, prog_command("server add"), name)
         )
 
     def get_content(self, content_id: str) -> ConnectCloudContent:

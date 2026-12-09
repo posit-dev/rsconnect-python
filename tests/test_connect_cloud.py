@@ -961,7 +961,7 @@ class TestConnectCloudClientTokenRefresh(unittest.TestCase):
         exception = self._get_user_with_refresh_failure(server, "refresh", InvalidGrantError("token expired"))
 
         self.assertIn("session has expired", exception.message)
-        self.assertIn("rsconnect add --connect-cloud -n cloud -A acme", exception.message)
+        self.assertIn("rsconnect server add --connect-cloud -n cloud -A acme", exception.message)
         entry = self._stored_entry()
         self.assertNotIn("connect_cloud_access_token", entry)
         self.assertNotIn("connect_cloud_refresh_token", entry)
@@ -978,7 +978,7 @@ class TestConnectCloudClientTokenRefresh(unittest.TestCase):
 
         store.assert_not_called()
         self.assertIn("session has expired", exception.message)
-        self.assertIn("rsconnect add --connect-cloud -n <nickname> -A acme", exception.message)
+        self.assertIn("rsconnect server add --connect-cloud -n <nickname> -A acme", exception.message)
 
     @httpretty.activate(verbose=True, allow_net_connect=False)
     def test_the_reauthentication_command_names_the_saved_entrys_account(self):
@@ -1029,7 +1029,7 @@ class TestConnectCloudClientTokenRefresh(unittest.TestCase):
         self.assertIn("client credentials were rejected", exception.message)
         self.assertIn("https://login.posit.cloud/identity/credentials", exception.message)
         self.assertIn(
-            "rsconnect add --connect-cloud -n cloud -A acme --client-id <id> --client-secret <secret>",
+            "rsconnect server add --connect-cloud -n cloud -A acme --client-id <id> --client-secret <secret>",
             exception.message,
         )
         entry = self._stored_entry()
@@ -1914,7 +1914,7 @@ class TestConnectCloudAccountVerification(unittest.TestCase):
             with self.assertRaises(RSConnectException) as viewer_context:
                 client.get_account_by_name("sso-viewer")
         self.assertIn("requires single sign-on (SSO)", str(sso_context.exception))
-        self.assertIn("rsconnect add --connect-cloud -n <nickname> -A sso-publisher", str(sso_context.exception))
+        self.assertIn("rsconnect server add --connect-cloud -n <nickname> -A sso-publisher", str(sso_context.exception))
         self.assertIn("do not have permission to publish to it", str(viewer_context.exception))
 
         with self.client:
@@ -4466,7 +4466,7 @@ class TestConnectCloudServerValidation(unittest.TestCase):
         self.assertIn("No Posit Connect Cloud credentials found", message)
         # The hint gets copied verbatim, and `add` without a nickname stores an entry
         # under a null name rather than failing.
-        self.assertIn("rsconnect add -n <nickname> -s connect.posit.cloud -A <account>", message)
+        self.assertIn("rsconnect server add -n <nickname> -s connect.posit.cloud -A <account>", message)
 
 
 if __name__ == "__main__":
