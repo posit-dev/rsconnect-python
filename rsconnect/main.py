@@ -1054,7 +1054,7 @@ def bootstrap(
         response = connect_client.bootstrap()
 
         # post-processing on response data
-        status, json_data = parse_client_response(response, server)
+        status, json_data = parse_client_response(response)
         output = produce_bootstrap_output(status, json_data)
         if raw:
             click.echo(output["api_key"])

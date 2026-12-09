@@ -2683,8 +2683,10 @@ class TestBootstrapFailure:
 
         assert result.exit_code == 1, result.output
         assert result.stdout == ""
-        assert result.stderr.startswith(f"Error: Unable to connect to {server}: ")
-        assert result.stderr.endswith("\n")
+        assert (
+            result.stderr
+            == "Error: Unable to connect to the bootstrap server. Check the server address and network connection.\n"
+        )
 
 
 class TestDeployNodeJS:

@@ -137,29 +137,33 @@ class TestJsonWebToken(TestCase):
         ok_response = HTTPResponse(server_url)
         ok_response.status = 200
         ok_response.json_data = {"api_key": "apikey123"}
-        self.assertEqual(parse_client_response(ok_response, server_url), (200, {"api_key": "apikey123"}))
+        self.assertEqual(parse_client_response(ok_response), (200, {"api_key": "apikey123"}))
 
         # a 2xx response other than 200 keeps its own status, so produce_bootstrap_output can reject it
         created_response = HTTPResponse(server_url)
         created_response.status = 201
         created_response.json_data = {"api_key": "apikey123"}
-        self.assertEqual(parse_client_response(created_response, server_url), (201, {"api_key": "apikey123"}))
+        self.assertEqual(parse_client_response(created_response), (201, {"api_key": "apikey123"}))
 
         # a response without a JSON body has no JSON data
         not_found_response = HTTPResponse(server_url)
         not_found_response.status = 404
-        self.assertEqual(parse_client_response(not_found_response, server_url), (404, None))
+        self.assertEqual(parse_client_response(not_found_response), (404, None))
 
         unauthorized_response = HTTPResponse(server_url)
         unauthorized_response.status = 401
         unauthorized_response.json_data = {}
-        self.assertEqual(parse_client_response(unauthorized_response, server_url), (401, {}))
+        self.assertEqual(parse_client_response(unauthorized_response), (401, {}))
 
-        # a request that never reached the server raises, and the message names the server
-        exception_response = HTTPResponse(server_url, exception=ConnectionRefusedError("refused"))
+        # A transport error may include the full URL, including credentials.
+        sensitive_url = "https://user:secret@example.test/?token=private"
+        exception_response = HTTPResponse(sensitive_url, exception=ConnectionRefusedError(sensitive_url))
         with pytest.raises(RSConnectException) as excinfo:
-            parse_client_response(exception_response, server_url)
-        self.assertEqual(excinfo.value.message, "Unable to connect to http://uri: refused")
+            parse_client_response(exception_response)
+        self.assertEqual(
+            excinfo.value.message,
+            "Unable to connect to the bootstrap server. Check the server address and network connection.",
+        )
 
     def test_jwt_encoder_constructor(self):
         encoder = JWTEncoder("issuer", "audience", self.secret_key)

@@ -72,16 +72,18 @@ def validate_hs256_secret_key(key: bytes):
         raise RSConnectException("Secret key expected to be at least 32 bytes in length")
 
 
-def parse_client_response(response: HTTPResponse, server_url: str) -> tuple[int, JsonData]:
+def parse_client_response(response: HTTPResponse) -> tuple[int, JsonData]:
     """
     Returns the status and the parsed JSON body of a response from the bootstrap endpoint.
 
-    Raises RSConnectException when the request did not reach the server. The message names the server.
+    Raises RSConnectException when the request did not reach the server.
     """
 
-    # fail fast if a non-http exception occurred
+    # Both the URL and transport error can contain credentials.
     if response.exception is not None:
-        raise RSConnectException(f"Unable to connect to {server_url}: {response.exception}")
+        raise RSConnectException(
+            "Unable to connect to the bootstrap server. Check the server address and network connection."
+        )
 
     status = response.status if response.status is not None else 500
     return status, response.json_data
