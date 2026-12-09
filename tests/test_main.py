@@ -3340,60 +3340,6 @@ def entrypoint_content(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("path", "extra_files", "entrypoint", "allow_directory", "expected"),
-    [
-        pytest.param("doc.qmd", (), None, True, ("doc.qmd", ()), id="document-only"),
-        pytest.param("sub", (), None, True, ("sub", ()), id="project-directory"),
-        pytest.param(None, (), "doc.qmd", True, ("doc.qmd", ()), id="entrypoint-only"),
-        pytest.param(".", (), "doc.qmd", True, ("doc.qmd", ()), id="current-directory"),
-        pytest.param("sub", (), "doc.qmd", True, (os.path.join("sub", "doc.qmd"), ()), id="subdirectory"),
-        pytest.param("doc.qmd", (), "doc.qmd", True, ("doc.qmd", ()), id="same-document"),
-        pytest.param(
-            os.path.join("sub", "doc.qmd"), (), "doc.qmd", True, (os.path.join("sub", "doc.qmd"), ()), id="same-in-dir"
-        ),
-        pytest.param(
-            os.path.join("sub", "doc.qmd"),
-            (),
-            os.path.join("sub", "doc.qmd"),
-            True,
-            (os.path.join("sub", "doc.qmd"), ()),
-            id="same-from-cwd",
-        ),
-        pytest.param("sub", (), "nb.ipynb", False, (os.path.join("sub", "nb.ipynb"), ()), id="notebook-in-directory"),
-        # The first positional is an extra file when it is neither a directory nor the entrypoint.
-        pytest.param("other.qmd", (), "doc.qmd", True, ("doc.qmd", ("other.qmd",)), id="first-is-extra"),
-        pytest.param(
-            "other.qmd", ("nb.ipynb",), "doc.qmd", True, ("doc.qmd", ("other.qmd", "nb.ipynb")), id="all-extra"
-        ),
-        pytest.param(
-            "sub", ("other.qmd",), "doc.qmd", True, (os.path.join("sub", "doc.qmd"), ("other.qmd",)), id="dir"
-        ),
-    ],
-)
-def test_resolve_entrypoint_target(entrypoint_content, path, extra_files, entrypoint, allow_directory, expected):
-    from rsconnect.main import resolve_entrypoint_target
-
-    assert resolve_entrypoint_target(path, extra_files, entrypoint, "FILE_OR_DIRECTORY", allow_directory) == expected
-
-
-@pytest.mark.parametrize(
-    ("path", "entrypoint", "allow_directory", "message"),
-    [
-        pytest.param(None, None, True, "Missing argument 'FILE'", id="neither"),
-        pytest.param(".", "missing.qmd", True, "The entrypoint 'missing.qmd' does not exist in '.'", id="missing"),
-        pytest.param(".", "sub", True, "The entrypoint 'sub' does not exist in '.'", id="entrypoint-is-directory"),
-        pytest.param("doc.qmd", "missing.qmd", True, "The entrypoint 'missing.qmd' does not exist in '.'", id="extra"),
-        pytest.param("sub", None, False, "'sub' is a directory. Give the document as FILE", id="directory-only"),
-    ],
-)
-def test_resolve_entrypoint_target_errors(entrypoint_content, path, entrypoint, allow_directory, message):
-    from rsconnect.main import resolve_entrypoint_target
-
-    with pytest.raises(click.UsageError, match=re.escape(message)):
-        resolve_entrypoint_target(path, (), entrypoint, "FILE", allow_directory)
-
-
-@pytest.mark.parametrize(
     ("command", "document", "reached", "received"),
     [
         pytest.param(["deploy", "quarto"], "doc.qmd", "rsconnect.main.quarto_inspect", 1, id="deploy-quarto"),

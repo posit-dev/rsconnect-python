@@ -2232,7 +2232,7 @@ for shinyapps.io. See command help for further details."
                 return decoded
 
         # Python app manifests record the entrypoint as "module" or "module:object"
-        # (see bundle.validate_entry_point), but Connect Cloud wants the file itself
+        # (see entrypoint.validate_entry_point), but Connect Cloud wants the file itself
         # and fails the publish with "primary file not found" for a module name.
         module = primary_file.split(":")[0]
         for candidate in (module, module + ".py", module.replace(".", "/") + ".py"):

@@ -7,7 +7,6 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import mimetypes
 import os
 import re
 import subprocess
@@ -15,9 +14,7 @@ import sys
 import tarfile
 import tempfile
 import typing
-from collections import defaultdict
 from copy import deepcopy
-from mimetypes import guess_type
 from os.path import (
     abspath,
     basename,
@@ -46,10 +43,23 @@ from . import metadata
 from .environment import Environment, list_environment_dirs, is_environment_dir
 from .environment_node import NodeEnvironment
 from .environment_r import REnvironment
+
+from .entrypoint import MULTI_NOTEBOOK_EXC_MSG, guess_deploy_dir, resolve_entrypoint
+
+# The entrypoint helpers lived in this module before entrypoint.py; they stay importable from here.
+from .entrypoint import (
+    abs_entrypoint as abs_entrypoint,
+    get_default_entrypoint as get_default_entrypoint,
+    get_default_node_entrypoint as get_default_node_entrypoint,
+    infer_entrypoint as infer_entrypoint,
+    infer_entrypoint_candidates as infer_entrypoint_candidates,
+    resolve_shiny_express_entrypoint as resolve_shiny_express_entrypoint,
+    validate_entry_point as validate_entry_point,
+    validate_node_entry_point as validate_node_entry_point,
+)
 from .exception import RSConnectException
 from .log import VERBOSE, logger, warn_user
 from .models import AppMode, AppModes, GlobSet
-from .shiny_express import escape_to_var_name, is_express_app
 from .subprocesses.inspect_environment import editable_target, is_path
 
 if TYPE_CHECKING:
@@ -73,8 +83,6 @@ directories_ignore_list = [
 ]
 directories_to_ignore = {Path(d) for d in directories_ignore_list}
 _config_dir_names = {".rsconnect-python"}
-
-mimetypes.add_type("text/ipynb", ".ipynb")
 
 
 def _resolved_config_dir() -> Path:
@@ -1200,22 +1208,7 @@ def create_html_manifest(
     if not path:
         raise RSConnectException("A valid path must be provided.")
     extra_files = list(extra_files) if extra_files else []
-    entrypoint_candidates = infer_entrypoint_candidates(path=abspath(path), mimetype="text/html")
-
-    deploy_dir = guess_deploy_dir(path, entrypoint)
-    if len(entrypoint_candidates) <= 0:
-        if entrypoint is None:
-            raise RSConnectException("No valid entrypoint found.")
-        entrypoint = abs_entrypoint(path, entrypoint)
-    elif len(entrypoint_candidates) == 1:
-        if entrypoint:
-            entrypoint = abs_entrypoint(path, entrypoint)
-        else:
-            entrypoint = entrypoint_candidates[0]
-    else:  # len(entrypoint_candidates) > 1:
-        if entrypoint is None:
-            raise RSConnectException("No valid entrypoint found.")
-        entrypoint = abs_entrypoint(path, entrypoint)
+    deploy_dir, entrypoint = resolve_entrypoint(AppModes.STATIC, path, entrypoint)
 
     extra_files = validate_extra_files(deploy_dir, extra_files, use_abspath=True)
     excludes = list(excludes) if excludes else []
@@ -1448,113 +1441,6 @@ def create_file_list(
     file_set.update(_iter_directory_files(path, extra_files, excludes, use_abspath, config_dir))
 
     return sorted(file_set)
-
-
-def infer_entrypoint(path: str, mimetype: str) -> str | None:
-    candidates = infer_entrypoint_candidates(path, mimetype)
-    return candidates.pop() if len(candidates) == 1 else None
-
-
-def infer_entrypoint_candidates(path: str, mimetype: str) -> list[str]:
-    if not path:
-        return []
-    if isfile(path):
-        return [path]
-    if not isdir(path):
-        return []
-
-    default_mimetype_entrypoints: defaultdict[str, str] = defaultdict(str)
-    default_mimetype_entrypoints["text/html"] = "index.html"
-
-    mimetype_filelist: defaultdict[str | None, list[str]] = defaultdict(list)
-
-    for file in os.listdir(path):
-        abs_path = os.path.join(path, file)
-        if not isfile(abs_path):
-            continue
-        file_type = guess_type(file)[0]
-        mimetype_filelist[file_type].append(abs_path)
-        if file in default_mimetype_entrypoints[mimetype]:
-            return [abs_path]
-    return mimetype_filelist[mimetype] or []
-
-
-def guess_deploy_dir(path: str | Path, entrypoint: str | None) -> str:
-    if path and not exists(path):
-        raise RSConnectException(f"Path {path} does not exist.")
-    # The entrypoint is a bare basename meant to be resolved relative to ``path``
-    # (the later logic does ``join(abs_path, basename(entrypoint))``). Accept it
-    # when it exists relative to the CWD or inside ``path``; only reject when neither.
-    if entrypoint and not exists(entrypoint):
-        if not (path and isfile(os.path.join(abspath(path), basename(entrypoint)))):
-            raise RSConnectException(f"Entrypoint {entrypoint} does not exist.")
-    abs_path = abspath(path)
-    abs_entrypoint = abspath(entrypoint) if entrypoint else None
-    if not path and not entrypoint:
-        raise RSConnectException("No path or entrypoint provided.")
-    deploy_dir: str
-    if path and isfile(path):
-        if not entrypoint:
-            deploy_dir = dirname(abs_path)
-        elif isfile(entrypoint):
-            if abs_path == abs_entrypoint:
-                deploy_dir = dirname(abs_path)
-            else:
-                raise RSConnectException("Path and entrypoint need to match if they are both files.")
-        elif isdir(entrypoint):
-            raise RSConnectException("Entrypoint cannot be a directory while the path is a file.")
-        else:
-            raise RSConnectException("Entrypoint cannot be a special file.")
-
-    elif path and isdir(path):
-        if not entrypoint or not abs_entrypoint:
-            deploy_dir = abs_path
-        # elif entrypoint and isdir(entrypoint):
-        #     raise RSConnectException("Path and entrypoint cannot both be directories.")
-        else:
-            if isdir(entrypoint):
-                raise RSConnectException("Path and entrypoint cannot both be directories.")
-            guess_entry_file = os.path.join(abs_path, basename(entrypoint))
-            if isfile(guess_entry_file):
-                deploy_dir = dirname(guess_entry_file)
-            elif isfile(entrypoint):
-                deploy_dir = dirname(abs_entrypoint)
-            else:
-                raise RSConnectException("Can't find entrypoint.")
-    elif not path and entrypoint:
-        raise RSConnectException("A path needs to be provided.")
-    else:
-        deploy_dir = abs_path
-    return deploy_dir
-
-
-def resolve_shiny_express_entrypoint(entrypoint: str, directory: str) -> str:
-    """Rewrite a Shiny entrypoint to its Shiny Express module form when needed.
-
-    Connect runs Shiny Express apps through the ``shiny.express.app:<var>``
-    module rather than a plain file, so both ``deploy shiny`` and
-    ``deploy pyproject`` must apply this rewrite to deploy a working app.
-
-    Accepts a bare module name (``"app"``) or a filename (``"app.py"``).
-    Returns the ``shiny.express.app:<escaped>`` form when the app file is a
-    Shiny Express app, otherwise returns ``entrypoint`` unchanged.
-
-    :param str entrypoint: the configured entrypoint, with or without ``.py``.
-    :param str directory: directory containing the app file.
-    """
-    app_file = entrypoint if entrypoint.lower().endswith(".py") else entrypoint + ".py"
-    if is_express_app(app_file, directory):
-        return "shiny.express.app:" + escape_to_var_name(app_file)
-    return entrypoint
-
-
-def abs_entrypoint(path: str | Path, entrypoint: str) -> str | None:
-    if isfile(entrypoint):
-        return abspath(entrypoint)
-    guess_entry_file = os.path.join(abspath(path), basename(entrypoint))
-    if isfile(guess_entry_file):
-        return guess_entry_file
-    return None
 
 
 def make_voila_bundle(
@@ -1990,114 +1876,6 @@ def validate_manifest_file(file_or_directory: str) -> str:
     return file_or_directory
 
 
-re_app_prefix = re.compile(r"^app[-_].+\.py$")
-re_app_suffix = re.compile(r".+[-_]app\.py$")
-
-
-def get_default_entrypoint(directory: str | Path) -> str:
-    candidates = ["app", "application", "main", "api"]
-    files = set(os.listdir(directory))
-
-    for candidate in candidates:
-        filename = candidate + ".py"
-        if filename in files:
-            return candidate
-
-    # if only one python source file, use it
-    python_files = list(filter(lambda s: s.endswith(".py"), files))
-    if len(python_files) == 1:
-        return python_files[0][:-3]
-
-    # try app-*.py, app_*.py, *-app.py, *_app.py
-    app_files = list(filter(lambda s: re_app_prefix.match(s) or re_app_suffix.match(s), python_files))
-    if len(app_files) == 1:
-        # In these cases, the app should be in the "app" attribute
-        return app_files[0][:-3]
-
-    raise RSConnectException(f"Could not determine default entrypoint file in directory '{directory}'")
-
-
-def validate_entry_point(entry_point: str | None, directory: str) -> str:
-    """
-    Validates the entry point specified by the user, expanding as necessary.  If the
-    user specifies nothing, a module of "app" is assumed.  If the user specifies a
-    module only, at runtime the following object names will be tried in order: `app`,
-    `application`, `create_app`, and `make_app`.
-
-    :param entry_point: the entry point as specified by the user.
-    :return: An entry point, in the form of "module" or "module:app".
-    """
-    if not entry_point:
-        entry_point = get_default_entrypoint(directory)
-
-    parts = entry_point.split(":")
-
-    if len(parts) > 2:
-        raise RSConnectException('Entry point is not in "module:object" format.')
-
-    return entry_point
-
-
-def get_default_node_entrypoint(directory: str | Path) -> str:
-    """
-    Determine the default entry point for a Node.js application.
-
-    Checks package.json "main" field first, then falls back to common filenames.
-
-    :param directory: the directory containing the Node.js application.
-    :return: the entry point filename (e.g., "app.js").
-    """
-    package_json_path = join(str(directory), "package.json")
-    if isfile(package_json_path):
-        with open(package_json_path, encoding="utf-8") as f:
-            try:
-                package_data = json.load(f)
-            except json.JSONDecodeError:
-                package_data = {}
-
-        # Check "main" field
-        main = package_data.get("main")
-        if main and isfile(join(str(directory), main)):
-            return main
-
-        # Check "scripts.start" for "node <file>" pattern
-        start_script = (package_data.get("scripts") or {}).get("start", "")
-        match = re.match(r"node\s+(\S+)", start_script)
-        if match:
-            start_file = match.group(1)
-            if isfile(join(str(directory), start_file)):
-                return start_file
-
-    # Fall back to common filenames
-    files = set(os.listdir(directory))
-    for candidate in ["app.js", "index.js", "server.js", "main.js", "app.ts", "index.ts", "server.ts", "main.ts"]:
-        if candidate in files:
-            return candidate
-
-    raise RSConnectException(f"Could not determine default entrypoint file in directory '{directory}'")
-
-
-def validate_node_entry_point(entry_point: str | None, directory: str) -> str:
-    """
-    Validates the entry point for a Node.js application.
-
-    If no entry point is specified, auto-detects from package.json or common filenames.
-    Validates that the entry point file exists in the directory.
-
-    :param entry_point: the entry point as specified by the user, or None for auto-detection.
-    :param directory: the directory containing the Node.js application.
-    :return: the validated entry point filename.
-    """
-    if not entry_point:
-        entry_point = get_default_node_entrypoint(directory)
-
-    entry_path = join(directory, entry_point)
-    if not isfile(entry_path):
-        raise RSConnectException(f"The entry point file '{entry_point}' does not exist in '{directory}'.")
-
-    return entry_point
-
-
 def _warn_on_ignored_entrypoint(entrypoint: str | None) -> None:
     if entrypoint:
         warn_user("    Warning: entrypoint will not be used or considered for multi-notebook mode.")
@@ -2237,15 +2015,6 @@ def write_notebook_manifest_json(
     return exists(join(directory, environment.filename))
 
 
-MULTI_NOTEBOOK_EXC_MSG = """
-Unable to infer entrypoint.
-Multi-notebook deployments need to be specified with the following:
-1) A directory as the path
-2) Set multi_notebook=True,
-    i.e. include --multi-notebook (or -m) in the CLI command.
-"""
-
-
 def create_voila_manifest(
     path: str,
     entrypoint: str | None,
@@ -2284,29 +2053,15 @@ def create_voila_manifest(
     if isfile(path):
         _check_single_notebook_editables(environment)
     extra_files = list(extra_files) if extra_files else []
-    entrypoint_candidates = infer_entrypoint_candidates(path=abspath(path), mimetype="text/ipynb")
-
-    deploy_dir = guess_deploy_dir(path, entrypoint)
-    if not multi_notebook:
-        if len(entrypoint_candidates) <= 0:
-            if entrypoint is None:
-                raise RSConnectException(MULTI_NOTEBOOK_EXC_MSG)
-            entrypoint = abs_entrypoint(path, entrypoint)
-        elif len(entrypoint_candidates) == 1:
-            if entrypoint:
-                entrypoint = abs_entrypoint(path, entrypoint)
-            else:
-                entrypoint = entrypoint_candidates[0]
-        else:  # len(entrypoint_candidates) > 1:
-            if entrypoint is None:
-                raise RSConnectException(MULTI_NOTEBOOK_EXC_MSG)
-            entrypoint = abs_entrypoint(path, entrypoint)
-
     if multi_notebook:
-        if path and not isdir(path):
+        # Multi-notebook mode ignores the entrypoint, but a path or entrypoint that does not exist is still an error.
+        guess_deploy_dir(path, entrypoint)
+        if not isdir(path):
             raise RSConnectException(MULTI_NOTEBOOK_EXC_MSG)
         _warn_on_ignored_entrypoint(entrypoint)
         deploy_dir = entrypoint = abspath(path)
+    else:
+        deploy_dir, entrypoint = resolve_entrypoint(AppModes.JUPYTER_VOILA, path, entrypoint)
     extra_files = validate_extra_files(deploy_dir, extra_files, use_abspath=True)
     excludes = list(excludes) if excludes else []
     excludes.extend([environment.filename, "manifest.json"])
