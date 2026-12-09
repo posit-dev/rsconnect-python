@@ -162,6 +162,9 @@ def cli_exception_handler(func: Callable[P, T]) -> Callable[P, T]:
 
         try:
             result = func(*args, **kwargs)
+        except click.ClickException:
+            # Click reports usage errors itself, with the usage line and its own exit code.
+            raise
         except RSConnectException as exc:
             failed("Error: " + exc.message)
         except Exception as exc:
@@ -2213,6 +2216,52 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
         )
 
 
+def resolve_entrypoint_target(
+    path: str | None,
+    extra_files: Sequence[str],
+    entrypoint: str | None,
+    argument: str,
+    allow_directory: bool,
+) -> tuple[str, tuple[str, ...]]:
+    """The document (or, with allow_directory, the project directory) that a document command acts on,
+    and the extra files to include with it.
+
+    `--entrypoint` names a document relative to the positional path (default: the current
+    directory), so `deploy quarto DIR --entrypoint doc.qmd` is the same as `deploy quarto DIR/doc.qmd`.
+    With `--entrypoint`, the first positional is the path only when it is a directory or the entrypoint
+    document itself. Otherwise it is the first extra file, as in `deploy quarto -e doc.qmd extra.txt`.
+
+    :param argument: the positional argument's name in help, for messages.
+    :param allow_directory: whether the positional path may be a directory without `--entrypoint`.
+    """
+    extra_files = tuple(extra_files)
+    if entrypoint is None:
+        if path is None:
+            raise click.UsageError(f"Missing argument '{argument}'.")
+        if isdir(path) and not allow_directory:
+            raise click.UsageError(
+                f"'{path}' is a directory. Give the document as {argument}, or name it with --entrypoint."
+            )
+        return path, extra_files
+
+    if path is not None and not isdir(path):
+        candidates = [join(dirname(path), entrypoint), entrypoint]
+        if any(os.path.isfile(each) and os.path.samefile(each, path) for each in candidates):
+            return path, extra_files
+        # The first positional is an extra file, so the path is the default.
+        extra_files = (path, *extra_files)
+        path = None
+
+    directory = "." if path is None else path
+    document = join(directory, entrypoint)
+    if not os.path.isfile(document):
+        raise click.UsageError(
+            f"The entrypoint '{entrypoint}' does not exist in '{directory}'. "
+            f"Give --entrypoint as the path of the document relative to {argument}."
+        )
+    return os.path.normpath(document), extra_files
+
+
 # noinspection SpellCheckingInspection,DuplicatedCode
 @deploy.command(
     name="notebook",
@@ -2221,6 +2270,9 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
         "Deploy a Jupyter notebook to Posit Connect or Posit Connect Cloud. This may be done by "
         "source or as a static HTML page. If the notebook is deployed as a static HTML page "
         "(--static), it cannot be scheduled or rerun on the Connect server."
+        "\n\n"
+        "FILE is the path to the notebook. With --entrypoint, FILE may instead be the directory containing "
+        "the notebook, and defaults to the current directory."
     ),
     no_args_is_help=True,
 )
@@ -2230,6 +2282,14 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
 @connect_cloud_args
 @connect_cloud_account_arg
 @runtime_environment_args
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The notebook to deploy, relative to FILE. "
+        "'deploy notebook DIR --entrypoint nb.ipynb' deploys the same content as 'deploy notebook DIR/nb.ipynb'."
+    ),
+)
 @click.option(
     "--static",
     "-S",
@@ -2282,7 +2342,7 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
 @click.option(
     "--hide-tagged-input", is_flag=True, default=False, help="Hide input code cells with the 'hide_input' tag"
 )
-@click.argument("file", type=click.Path(exists=True, dir_okay=False, file_okay=True))
+@click.argument("file", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -2314,7 +2374,7 @@ def deploy_notebook(
     force_generate: bool,
     requirements_file: str | None,
     verbose: int,
-    file: str,
+    file: str | None,
     extra_files: tuple[str, ...],
     hide_all_input: bool,
     hide_tagged_input: bool,
@@ -2328,11 +2388,14 @@ def deploy_notebook(
     visibility: str | None = None,
     no_verify: bool = False,
     package_installer: PackageInstaller | None = None,
+    entrypoint: str | None = None,
     metadata: tuple[str, ...] = tuple(),
     no_metadata: bool = False,
 ):
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
+
+    file, extra_files = resolve_entrypoint_target(file, extra_files, entrypoint, "FILE", False)
 
     # TODO: This used to save a value in kwargs["extra_files"] which would get passed to
     # the executor and stored there, but it looks like that value was never read.
@@ -3124,6 +3187,7 @@ def deploy_git(
         "and included in the deployment if one does not already exist."
         "\n\n"
         "FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project."
+        " It defaults to the current directory when --entrypoint is given."
     ),
     no_args_is_help=True,
 )
@@ -3133,6 +3197,14 @@ def deploy_git(
 @connect_cloud_args
 @connect_cloud_account_arg
 @runtime_environment_args
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The Quarto document to deploy, relative to FILE_OR_DIRECTORY. "
+        "'deploy quarto DIR --entrypoint doc.qmd' deploys the same content as 'deploy quarto DIR/doc.qmd'."
+    ),
+)
 @click.option(
     "--exclude",
     "-x",
@@ -3187,7 +3259,7 @@ def deploy_git(
     type=click.Choice(PackageInstaller),
     help=("Select the Python package installer for installs in the manifest. By default, behavior is server-driven."),
 )
-@click.argument("file_or_directory", type=click.Path(exists=True, dir_okay=True, file_okay=True))
+@click.argument("file_or_directory", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -3220,7 +3292,7 @@ def deploy_quarto(
     force_generate: bool,
     requirements_file: str | None,
     verbose: int,
-    file_or_directory: str,
+    file_or_directory: str | None,
     extra_files: Sequence[str],
     env_vars: dict[str, str],
     image: str | None,
@@ -3231,12 +3303,17 @@ def deploy_quarto(
     no_verify: bool,
     draft: bool,
     package_installer: PackageInstaller | None,
+    entrypoint: str | None = None,
     visibility: str | None = None,
     metadata: tuple[str, ...] = tuple(),
     no_metadata: bool = False,
 ):
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
+
+    file_or_directory, extra_files = resolve_entrypoint_target(
+        file_or_directory, extra_files, entrypoint, "FILE_OR_DIRECTORY", True
+    )
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):
@@ -4013,6 +4090,17 @@ def write_manifest():
         "Create a manifest.json file for a Jupyter notebook for later deployment. "
         'This will create an environment file ("requirements.txt") if one does '
         "not exist. All files are created in the same directory as the notebook file."
+        "\n\n"
+        "FILE is the path to the notebook. With --entrypoint, FILE may instead be the directory containing "
+        "the notebook, and defaults to the current directory."
+    ),
+)
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The notebook to write a manifest for, relative to FILE. "
+        "'write-manifest notebook DIR --entrypoint nb.ipynb' is the same as 'write-manifest notebook DIR/nb.ipynb'."
     ),
 )
 @click.option("--overwrite", "-o", is_flag=True, help="Overwrite manifest.json, if it exists.")
@@ -4056,7 +4144,7 @@ def write_manifest():
 @click.option("--hide-all-input", is_flag=True, default=None, help="Hide all input cells when rendering output")
 @click.option("--hide-tagged-input", is_flag=True, default=None, help="Hide input code cells with the 'hide_input' tag")
 @click.option("--verbose", "-v", "verbose", is_flag=True, help="Print detailed messages")
-@click.argument("file", type=click.Path(exists=True, dir_okay=False, file_okay=True))
+@click.argument("file", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -4071,7 +4159,7 @@ def write_manifest_notebook(
     override_python_version: str | None,
     force_generate: bool,
     verbose: int,
-    file: str,
+    file: str | None,
     extra_files: tuple[str, ...],
     image: str | None,
     disable_env_management: bool | None,
@@ -4082,9 +4170,11 @@ def write_manifest_notebook(
     hide_tagged_input: bool | None = None,
     package_installer: PackageInstaller | None = None,
     requirements_file: str | None = None,
+    entrypoint: str | None = None,
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
+    file, extra_files = resolve_entrypoint_target(file, extra_files, entrypoint, "FILE", False)
     with cli_feedback("Checking arguments"):
         validate_file_is_notebook(file)
 
@@ -4281,6 +4371,15 @@ def write_manifest_voila(
         "as the project."
         "\n\n"
         "FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project."
+        " It defaults to the current directory when --entrypoint is given."
+    ),
+)
+@click.option(
+    "--entrypoint",
+    "-e",
+    help=(
+        "The Quarto document to write a manifest for, relative to FILE_OR_DIRECTORY. "
+        "'write-manifest quarto DIR --entrypoint doc.qmd' is the same as 'write-manifest quarto DIR/doc.qmd'."
     ),
 )
 @click.option("--overwrite", "-o", is_flag=True, help="Overwrite manifest.json, if it exists.")
@@ -4338,7 +4437,7 @@ def write_manifest_voila(
     help=("Select the Python package installer for installs in the manifest. By default, behavior is server-driven."),
 )
 @click.option("--verbose", "-v", "verbose", is_flag=True, help="Print detailed messages")
-@click.argument("file_or_directory", type=click.Path(exists=True, dir_okay=True, file_okay=True))
+@click.argument("file_or_directory", required=False, type=click.Path(exists=True, dir_okay=True, file_okay=True))
 @click.argument(
     "extra_files",
     nargs=-1,
@@ -4355,7 +4454,7 @@ def write_manifest_quarto(
     override_python_version: str | None,
     force_generate: bool,
     verbose: int,
-    file_or_directory: str,
+    file_or_directory: str | None,
     extra_files: tuple[str, ...],
     image: str | None,
     disable_env_management: bool | None,
@@ -4364,9 +4463,14 @@ def write_manifest_quarto(
     exclude_renv: bool,
     package_installer: PackageInstaller | None,
     requirements_file: str | None,
+    entrypoint: str | None = None,
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
+
+    file_or_directory, extra_files = resolve_entrypoint_target(
+        file_or_directory, extra_files, entrypoint, "FILE_OR_DIRECTORY", True
+    )
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):
