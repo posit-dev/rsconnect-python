@@ -1864,28 +1864,6 @@ def validate_manifest_file(file_or_directory: str) -> str:
     return file_or_directory
 
 
-# The entrypoint helpers lived in this module before entrypoint.py; these names stay importable from here.
-MULTI_NOTEBOOK_EXC_MSG = entrypoints.MULTI_NOTEBOOK_EXC_MSG
-guess_deploy_dir = entrypoints.deploy_dir
-resolve_shiny_express_entrypoint = entrypoints.shiny_express
-
-
-def get_default_entrypoint(directory: str | Path) -> str:
-    return entrypoints.resolve(AppModes.PYTHON_API, str(directory)).entrypoint
-
-
-def validate_entry_point(entry_point: str | None, directory: str) -> str:
-    return entrypoints.resolve(AppModes.PYTHON_API, directory, entry_point).entrypoint
-
-
-def get_default_node_entrypoint(directory: str | Path) -> str:
-    return entrypoints.resolve(AppModes.NODE_JS, str(directory)).entrypoint
-
-
-def validate_node_entry_point(entry_point: str | None, directory: str) -> str:
-    return entrypoints.resolve(AppModes.NODE_JS, directory, entry_point).entrypoint
-
-
 def _warn_on_ignored_entrypoint(entrypoint: str | None) -> None:
     if entrypoint:
         warn_user("    Warning: entrypoint will not be used or considered for multi-notebook mode.")

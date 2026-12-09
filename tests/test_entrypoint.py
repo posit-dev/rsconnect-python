@@ -1,3 +1,4 @@
+import json
 import os
 import re
 
@@ -7,6 +8,7 @@ import pytest
 from rsconnect import entrypoint as entrypoints
 from rsconnect.exception import RSConnectException
 from rsconnect.models import AppModes
+from rsconnect.shiny_express import escape_to_var_name
 
 PYTHON_APP_MODES = [
     AppModes.PYTHON_API,
@@ -39,26 +41,80 @@ def test_python_app_defaults_to_the_conventional_module(tmp_path, app_mode):
     assert entrypoints.resolve(app_mode, str(tmp_path)) == (str(tmp_path), "main")
 
 
-def test_python_app_keeps_a_module_object_reference(tmp_path):
-    assert entrypoints.resolve(AppModes.PYTHON_FASTAPI, str(tmp_path), "pkg.api:app") == (str(tmp_path), "pkg.api:app")
+@pytest.mark.parametrize(
+    "module", ["app", "application", "main", "api", "app-example", "app_example", "example-app", "example_app"]
+)
+def test_python_app_default_module_names(tmp_path, module):
+    (tmp_path / "helper.py").write_text("")
+    (tmp_path / f"{module}.py").write_text("")
+
+    assert entrypoints.resolve(AppModes.PYTHON_API, str(tmp_path)).entrypoint == module
 
 
-def test_python_app_rejects_a_malformed_reference(tmp_path):
-    with pytest.raises(RSConnectException, match='not in "module:object" format'):
-        entrypoints.resolve(AppModes.PYTHON_API, str(tmp_path), "a:b:c")
+def test_python_app_defaults_to_the_only_module(tmp_path):
+    (tmp_path / "onlysource.py").write_text("")
+
+    assert entrypoints.resolve(AppModes.PYTHON_API, str(tmp_path)).entrypoint == "onlysource"
 
 
-def test_python_app_without_a_default_module_is_an_error(tmp_path):
+@pytest.mark.parametrize("files", [["one.py", "two.py"], ["app-one.py", "app-two.py"]], ids=["unrelated", "two-apps"])
+def test_python_app_without_one_default_module_is_an_error(tmp_path, files):
+    for name in files:
+        (tmp_path / name).write_text("")
+
     with pytest.raises(RSConnectException, match="Could not determine default entrypoint"):
         entrypoints.resolve(AppModes.PYTHON_API, str(tmp_path))
 
 
-def test_nodejs_reads_the_default_from_package_json(tmp_path):
-    (tmp_path / "package.json").write_text('{"main": "server/start.js"}')
-    (tmp_path / "server").mkdir()
-    (tmp_path / "server" / "start.js").write_text("")
+@pytest.mark.parametrize("reference", ["app", "app:app", "foo:bar", "pkg.api:app"])
+def test_python_app_keeps_the_reference_it_is_given(tmp_path, reference):
+    (tmp_path / "helper.py").write_text("")
+    (tmp_path / "app.py").write_text("")
 
-    assert entrypoints.resolve(AppModes.NODE_JS, str(tmp_path)) == (str(tmp_path), "server/start.js")
+    assert entrypoints.resolve(AppModes.PYTHON_FASTAPI, str(tmp_path), reference) == (str(tmp_path), reference)
+
+
+def test_python_app_rejects_a_malformed_reference(tmp_path):
+    (tmp_path / "app.py").write_text("")
+
+    with pytest.raises(RSConnectException, match='not in "module:object" format'):
+        entrypoints.resolve(AppModes.PYTHON_API, str(tmp_path), "x:y:z")
+
+
+@pytest.mark.parametrize(
+    ("package", "files", "expected"),
+    [
+        pytest.param({"main": "server/start.js"}, ["server/start.js", "app.js"], "server/start.js", id="main"),
+        pytest.param({"scripts": {"start": "node server.js"}}, ["server.js", "app.js"], "server.js", id="start-script"),
+        pytest.param({"main": "gone.js"}, ["index.js"], "index.js", id="main-missing"),
+        pytest.param(None, ["index.js"], "index.js", id="common-js"),
+        pytest.param(None, ["app.ts"], "app.ts", id="common-ts"),
+        pytest.param("not json", ["server.js"], "server.js", id="unreadable-package-json"),
+    ],
+)
+def test_nodejs_default_file(tmp_path, package, files, expected):
+    if package is not None:
+        (tmp_path / "package.json").write_text(package if isinstance(package, str) else json.dumps(package))
+    for name in files:
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("")
+
+    assert entrypoints.resolve(AppModes.NODE_JS, str(tmp_path)) == (str(tmp_path), expected)
+
+
+def test_nodejs_without_a_default_file_is_an_error(tmp_path):
+    (tmp_path / "package.json").write_text("{}")
+    (tmp_path / "utils.js").write_text("")
+
+    with pytest.raises(RSConnectException, match="Could not determine"):
+        entrypoints.resolve(AppModes.NODE_JS, str(tmp_path))
+
+
+def test_nodejs_keeps_the_file_it_is_given(tmp_path):
+    (tmp_path / "index.js").write_text("")
+    (tmp_path / "worker.js").write_text("")
+
+    assert entrypoints.resolve(AppModes.NODE_JS, str(tmp_path), "worker.js").entrypoint == "worker.js"
 
 
 def test_nodejs_entrypoint_must_be_a_file_in_the_directory(tmp_path):
@@ -196,3 +252,69 @@ def test_shiny_express_app_is_not_rewritten(tmp_path):
     (tmp_path / "app.py").write_text("from shiny.express import ui\n")
 
     assert entrypoints.resolve(AppModes.PYTHON_SHINY, str(tmp_path)) == (str(tmp_path), "app")
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "expected"),
+    [
+        pytest.param("app", "shiny.express.app:" + escape_to_var_name("app.py"), id="bare-name"),
+        pytest.param("app.py", "shiny.express.app:" + escape_to_var_name("app.py"), id="filename"),
+    ],
+)
+def test_shiny_express_rewrites_an_express_app(tmp_path, entrypoint, expected):
+    (tmp_path / "app.py").write_text("from shiny.express import ui\n")
+
+    assert entrypoints.shiny_express(entrypoint, str(tmp_path)) == expected
+
+
+def test_shiny_express_leaves_a_core_app_unchanged(tmp_path):
+    (tmp_path / "app.py").write_text("from shiny import App\n")
+
+    assert entrypoints.shiny_express("app.py", str(tmp_path)) == "app.py"
+
+
+@pytest.fixture
+def notebook_dir(tmp_path, monkeypatch):
+    # The working directory is elsewhere, so a bare entrypoint name is only found beside the path.
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "nb.ipynb").write_text("{}")
+    return project
+
+
+@pytest.mark.parametrize(
+    ("path", "entrypoint"),
+    [
+        pytest.param("", None, id="directory"),
+        pytest.param("nb.ipynb", None, id="file"),
+        pytest.param("nb.ipynb", "nb.ipynb", id="file-and-same-file"),
+        pytest.param("", "nb.ipynb", id="directory-and-file"),
+    ],
+)
+def test_deploy_dir(notebook_dir, path, entrypoint):
+    entrypoint = entrypoint and str(notebook_dir / entrypoint)
+
+    assert entrypoints.deploy_dir(str(notebook_dir / path), entrypoint) == str(notebook_dir)
+
+
+def test_deploy_dir_finds_a_bare_entrypoint_beside_the_path(notebook_dir):
+    assert entrypoints.deploy_dir(str(notebook_dir), "nb.ipynb") == str(notebook_dir)
+
+
+@pytest.mark.parametrize(
+    ("path", "entrypoint", "message"),
+    [
+        pytest.param("", "", "Path and entrypoint cannot both be directories.", id="both-directories"),
+        pytest.param("missing", None, "does not exist.", id="missing-path"),
+        pytest.param("", "missing.ipynb", "Entrypoint missing.ipynb does not exist.", id="missing-entrypoint"),
+        pytest.param("nb.ipynb", "", "Entrypoint cannot be a directory while the path is a file.", id="file-and-dir"),
+    ],
+)
+def test_deploy_dir_errors(notebook_dir, path, entrypoint, message):
+    if entrypoint == "":
+        entrypoint = str(notebook_dir)
+
+    with pytest.raises(RSConnectException, match=re.escape(message)):
+        entrypoints.deploy_dir(str(notebook_dir / path), entrypoint)

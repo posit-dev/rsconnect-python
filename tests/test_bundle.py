@@ -6,7 +6,7 @@ import sys
 import subprocess
 import tarfile
 import tempfile
-from os.path import abspath, basename, dirname, join
+from os.path import basename, dirname, join
 from pathlib import Path
 from typing import Any
 from unittest import TestCase, mock
@@ -21,8 +21,6 @@ from rsconnect.bundle import (
     _default_title_from_manifest,
     create_html_manifest,
     create_voila_manifest,
-    get_default_node_entrypoint,
-    guess_deploy_dir,
     keep_manifest_specified_file,
     list_files,
     make_api_bundle,
@@ -45,17 +43,13 @@ from rsconnect.bundle import (
     open_bundle,
     read_bundle_app_mode,
     read_bundle_manifest,
-    resolve_shiny_express_entrypoint,
     to_bytes,
-    validate_entry_point,
     validate_extra_files,
-    validate_node_entry_point,
     write_api_manifest_json,
     write_environment_file,
     write_manifest,
     write_notebook_manifest_json,
 )
-from rsconnect.shiny_express import escape_to_var_name
 from rsconnect.environment_node import NodeEnvironment
 from rsconnect.environment import Environment, PackageInstaller
 from rsconnect.exception import RSConnectException
@@ -1647,40 +1641,6 @@ class TestBundle(TestCase):
             ["index.htm"],
         )
 
-    def test_validate_entry_point(self):
-        # Simple cases
-        for case in ["app", "application", "main", "api", "app-example", "app_example", "example-app", "example_app"]:
-            self._entry_point_case(["helper.py", f"{case}.py"], None, case)
-
-        # only one Python file means we assume it's the entrypoint
-        self._entry_point_case(["onlysource.py"], None, "onlysource")
-
-        # Explicit entrypoint specifiers, no need to infer
-        self._entry_point_case(["helper.py", "app.py"], "app", "app")
-        self._entry_point_case(["helper.py", "app.py"], "app:app", "app:app")
-        self._entry_point_case(["helper.py", "app.py"], "foo:bar", "foo:bar")
-
-    def test_validate_entry_point_failure(self):
-        # Invalid entrypoint specifier
-        self._entry_point_case(["app.py"], "x:y:z", False)
-        # Nothing relevant found
-        self._entry_point_case(["one.py", "two.py"], "x:y:z", False)
-        # Too many app-*.py files
-        self._entry_point_case(["app-one.py", "app-two.py"], "x:y:z", False)
-
-    def _entry_point_case(self, files, entry_point, expected):
-        with tempfile.TemporaryDirectory() as directory:
-            dir = Path(directory)
-
-            for file in files:
-                (dir / file).touch()
-
-            if expected is False:
-                with self.assertRaises(RSConnectException):
-                    validate_entry_point(entry_point, directory)
-            else:
-                self.assertEqual(validate_entry_point(entry_point, directory), expected)
-
     def test_default_title(self):
         self.assertEqual(_default_title("testing.txt"), "testing")
         self.assertEqual(_default_title("this.is.a.test.ext"), "this.is.a.test")
@@ -1712,31 +1672,6 @@ multivoila_dir = os.path.join(cur_dir, "testdata", "voila", "multi-voila", "")
 nonexistent_dir = os.path.join(cur_dir, "testdata", "nonexistent", "")
 dashboard_extra_ipynb = os.path.join(dashboard_dir, "bqplot.ipynb")
 nonexistent_file = os.path.join(cur_dir, "nonexistent.txt")
-
-
-class Test_guess_deploy_dir(TestCase):
-    def test_guess_deploy_dir(self):
-        with self.assertRaises(RSConnectException):
-            guess_deploy_dir(bqplot_dir, bqplot_dir)
-        with self.assertRaises(RSConnectException):
-            guess_deploy_dir(nonexistent_dir, None)
-        with self.assertRaises(RSConnectException):
-            guess_deploy_dir(nonexistent_dir, nonexistent_file)
-        self.assertEqual(abspath(bqplot_dir), guess_deploy_dir(bqplot_dir, None))
-        self.assertEqual(abspath(bqplot_dir), guess_deploy_dir(bqplot_ipynb, None))
-        self.assertEqual(abspath(bqplot_dir), guess_deploy_dir(bqplot_ipynb, bqplot_ipynb))
-        self.assertEqual(abspath(bqplot_dir), guess_deploy_dir(bqplot_dir, bqplot_ipynb))
-
-    def test_guess_deploy_dir_bare_entrypoint_relative_to_path(self):
-        # A bare entrypoint basename that exists inside ``path`` but not in the
-        # CWD must be accepted (deploy pyproject/voila run from outside the
-        # project pass ``notebook.ipynb`` resolved relative to the directory).
-        bare_entrypoint = basename(bqplot_ipynb)
-        assert not os.path.exists(bare_entrypoint)
-        self.assertEqual(abspath(bqplot_dir), guess_deploy_dir(bqplot_dir, bare_entrypoint))
-        # A bare entrypoint that exists in neither location is still rejected.
-        with self.assertRaises(RSConnectException):
-            guess_deploy_dir(bqplot_dir, "does_not_exist.ipynb")
 
 
 @pytest.mark.parametrize(
@@ -2853,10 +2788,6 @@ def test_make_html_bundle():
 
 fastapi_dir = os.path.join(cur_dir, "./testdata/stock-api-fastapi")
 fastapi_file = os.path.join(cur_dir, "./testdata/stock-api-fastapi/main.py")
-
-
-def test_validate_entry_point():
-    assert "main" == validate_entry_point(entry_point=None, directory=fastapi_dir)
 
 
 def test_make_api_manifest_fastapi():
@@ -4147,50 +4078,6 @@ class TestNodeJSBundle:
                 assert "node_modules" not in name
 
 
-class TestNodeEntryPoint:
-    def test_from_package_main(self):
-        ep = get_default_node_entrypoint(_NODE_EXPRESS_DIR)
-        assert ep == "app.js"
-
-    def test_from_scripts_start(self, tmp_path):
-        (tmp_path / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js"}}))
-        (tmp_path / "server.js").write_text("// server")
-
-        ep = get_default_node_entrypoint(str(tmp_path))
-        assert ep == "server.js"
-
-    def test_fallback_common_filenames(self, tmp_path):
-        (tmp_path / "index.js").write_text("// index")
-
-        ep = get_default_node_entrypoint(str(tmp_path))
-        assert ep == "index.js"
-
-    def test_fallback_ts_files(self, tmp_path):
-        (tmp_path / "app.ts").write_text("// app")
-
-        ep = get_default_node_entrypoint(str(tmp_path))
-        assert ep == "app.ts"
-
-    def test_no_entrypoint_found(self, tmp_path):
-        (tmp_path / "package.json").write_text("{}")
-        (tmp_path / "utils.js").write_text("// utils")
-
-        with pytest.raises(RSConnectException, match="Could not determine"):
-            get_default_node_entrypoint(str(tmp_path))
-
-    def test_validate_existing_file(self):
-        ep = validate_node_entry_point("app.js", _NODE_EXPRESS_DIR)
-        assert ep == "app.js"
-
-    def test_validate_nonexistent_file(self):
-        with pytest.raises(RSConnectException, match="does not exist"):
-            validate_node_entry_point("missing.js", _NODE_EXPRESS_DIR)
-
-    def test_validate_auto_detection(self):
-        ep = validate_node_entry_point(None, _NODE_EXPRESS_DIR)
-        assert ep == "app.js"
-
-
 class TestNodeJSTypeScriptBundle:
     """Tests for TypeScript Express bundles (Node.js 24+ native type stripping)."""
 
@@ -4218,28 +4105,6 @@ class TestNodeJSTypeScriptBundle:
             assert "manifest.json" in names
             assert "app.ts" in names
             assert "package.json" in names
-
-    def test_ts_entrypoint_detection(self):
-        ep = get_default_node_entrypoint(_NODE_TS_EXPRESS_DIR)
-        assert ep == "app.ts"
-
-
-def test_resolve_shiny_express_entrypoint_bare_name(tmp_path):
-    (tmp_path / "app.py").write_text("from shiny.express import ui\n")
-    resolved = resolve_shiny_express_entrypoint("app", str(tmp_path))
-    assert resolved == "shiny.express.app:" + escape_to_var_name("app.py")
-
-
-def test_resolve_shiny_express_entrypoint_normalizes_py_extension(tmp_path):
-    (tmp_path / "app.py").write_text("from shiny.express import ui\n")
-    assert resolve_shiny_express_entrypoint("app.py", str(tmp_path)) == resolve_shiny_express_entrypoint(
-        "app", str(tmp_path)
-    )
-
-
-def test_resolve_shiny_express_entrypoint_non_express_unchanged(tmp_path):
-    (tmp_path / "app.py").write_text("from shiny import App\n")
-    assert resolve_shiny_express_entrypoint("app.py", str(tmp_path)) == "app.py"
 
 
 @pytest.fixture
