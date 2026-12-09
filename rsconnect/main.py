@@ -142,7 +142,7 @@ from .pyproject import (
     resolve_pyproject_deploy_target,
 )
 from .utils_package import fix_starlette_requirements
-from .prog import ProgCommand, ProgOption, ProgRootGroup, invoked_command, prog_command
+from .cli_name import RSConnectCommand, RSConnectOption, RSConnectRootGroup, current_cli_command, cli_command
 
 T = TypeVar("T")
 P = ParamSpec("P")
@@ -176,7 +176,7 @@ def cli_exception_handler(func: Callable[P, T]) -> Callable[P, T]:
 
 def requires_connect_server() -> RSConnectException:
     """The error for a command that works only with Posit Connect, naming it the way the user invoked it."""
-    return RSConnectException("`%s` requires a Posit Connect server." % invoked_command())
+    return RSConnectException("`%s` requires a Posit Connect server." % current_cli_command())
 
 
 # Parameters whose values are credentials and must not reach the verbose log.
@@ -849,7 +849,7 @@ def runtime_environment_args(func: Callable[P, T]) -> Callable[P, T]:
     return wrapper
 
 
-class ServerAliasHidingGroup(ProgRootGroup):
+class ServerAliasHidingGroup(RSConnectRootGroup):
     """Root command group that omits the server-management commands from the
     top-level ``--help`` listing.
 
@@ -1121,7 +1121,7 @@ def add(
         raise RSConnectException(
             "`%s` requires -s/--server (for Posit Connect or Posit Connect Cloud), "
             "--connect-cloud, or -A/--account, -T/--token, and -S/--secret (for shinyapps.io)."
-            % prog_command("server add")
+            % cli_command("server add")
         )
 
     validation.validate_connection_options(
@@ -1270,7 +1270,7 @@ def list_servers(verbose: int):
         click.echo("Server information from %s" % server_store.get_path())
 
         if not servers:
-            click.echo("No servers are saved. To add a server, see `%s --help`." % prog_command("server add"))
+            click.echo("No servers are saved. To add a server, see `%s --help`." % cli_command("server add"))
         else:
             click.echo()
             for server in servers:
@@ -1498,13 +1498,13 @@ def remove(
         if removed_was_default:
             click.echo(
                 "Note: the removed server was the default. Use `%s` to set a new one."
-                % prog_command("server set-default")
+                % cli_command("server set-default")
             )
 
 
 @click.command(
     "set-default",
-    cls=ProgCommand,
+    cls=RSConnectCommand,
     short_help="Set an already-saved server as the default.",
     help=(
         "Mark an already-saved server as the default. The default is used when no target "
@@ -1812,7 +1812,7 @@ def login(
         "Remove locally-stored OAuth credentials for a Posit Connect server. "
         "The server is identified by a positional SERVER argument, -s/--server, or -n/--name. "
         "The server entry is preserved (for re-login without re-registration); "
-        "use '{prog} server remove' to delete the entry entirely."
+        "use '{cli} server remove' to delete the entry entirely."
     ),
     no_args_is_help=True,
 )
@@ -1851,7 +1851,7 @@ def logout(
     if not entry or not entry.get("oauth_client_id"):
         raise RSConnectException(
             "This server was not added with '%s'. Use '%s' to delete it."
-            % (prog_command("login"), prog_command("server remove"))
+            % (cli_command("login"), cli_command("server remove"))
         )
 
     server_url = entry["url"]
@@ -1873,12 +1873,12 @@ TOKEN_EXIT_LOGIN_REQUIRED = 4
 @cli.command(
     short_help="Print an OAuth access token for a Posit Connect server.",
     help=(
-        "Print the OAuth access token stored by '{prog} login' for a Posit Connect server, so other tools "
+        "Print the OAuth access token stored by '{cli} login' for a Posit Connect server, so other tools "
         "can make API requests as you with 'Authorization: Bearer <token>'.\n\n"
         "The token is printed as is, without contacting the server. When the server rejects it with a 401, "
         "run the command again with --refresh to get a new one, then retry the request. Concurrent refreshes "
         "are safe: if another process has already refreshed, its token is printed.\n\n"
-        "Only tokens from '{prog} login' are printed, never API keys. The command never prompts.\n\n"
+        "Only tokens from '{cli} login' are printed, never API keys. The command never prompts.\n\n"
         "Output: the bare token, or with --format json an object with the keys access_token, token_type "
         '("Bearer"), and server. Nothing is printed on stdout on failure.\n\n'
         "Exit status: 0 on success; 4 when you need to log in again (no stored OAuth credentials, or the "
@@ -1912,7 +1912,7 @@ def token(
         stored_tokens,
     )
 
-    login_command = prog_command("login")
+    login_command = cli_command("login")
 
     def fail(message: str, exit_code: int = 1) -> Never:
         click.secho("Error: %s" % message, fg="bright_red", err=True)
@@ -2105,7 +2105,7 @@ def quickstart(
             warn_user(
                 "Warning: Could not check the Connect server's Python settings: "
                 "No Connect credentials are available; use --api-key or log in with %s.\n"
-                "Server compatibility was not checked." % prog_command("login")
+                "Server compatibility was not checked." % cli_command("login")
             )
             return None, "fallback"
 
@@ -2263,13 +2263,13 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
 @click.option(
     "--requirements-file",
     "-r",
-    cls=ProgOption,
+    cls=RSConnectOption,
     type=click.Path(dir_okay=False),
     default="requirements.txt",
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -2471,13 +2471,13 @@ def deploy_notebook(
 @click.option(
     "--requirements-file",
     "-r",
-    cls=ProgOption,
+    cls=RSConnectOption,
     type=click.Path(dir_okay=False),
     default="requirements.txt",
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -2800,7 +2800,7 @@ def deploy_bundle(
     help=(
         "Deploy content described by a project's pyproject.toml. The given directory must contain "
         "a pyproject.toml with a [tool.posit.connect] table specifying app_mode and entrypoint. "
-        "Designed as the deploy partner for projects scaffolded by '{prog} quickstart'."
+        "Designed as the deploy partner for projects scaffolded by '{cli} quickstart'."
     ),
     no_args_is_help=True,
 )
@@ -2867,9 +2867,7 @@ def deploy_pyproject(
     output_params(ctx, locals().items())
 
     def quickstart_hint() -> str:
-        return "To create a new project with this section already populated, run: %s --help" % prog_command(
-            "quickstart"
-        )
+        return "To create a new project with this section already populated, run: %s --help" % cli_command("quickstart")
 
     pyproject_path = Path(directory) / "pyproject.toml"
     try:
@@ -3174,13 +3172,13 @@ def deploy_git(
 @click.option(
     "--requirements-file",
     "-r",
-    cls=ProgOption,
+    cls=RSConnectOption,
     type=click.Path(dir_okay=False),
     default="requirements.txt",
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -3659,12 +3657,12 @@ def generate_deploy_python(
     @click.option(
         "--requirements-file",
         "-r",
-        cls=ProgOption,
+        cls=RSConnectOption,
         type=click.Path(dir_okay=False),
         help=(
             "Path to requirements file listing the project dependencies. "
             "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-            "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+            "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
             "Must be inside the project directory."
         ),
     )
@@ -3990,7 +3988,7 @@ def deploy_help():
     )
     click.echo("\n".join(textwrap.wrap(text, 79)))
     click.echo()
-    click.echo("    %s [-n <name>|-s <url> -k <key>] <manifest-file>" % prog_command("deploy manifest"))
+    click.echo("    %s [-n <name>|-s <url> -k <key>] <manifest-file>" % cli_command("deploy manifest"))
     click.echo()
 
 
@@ -4041,12 +4039,12 @@ def write_manifest():
 @click.option(
     "--requirements-file",
     "-r",
-    cls=ProgOption,
+    cls=RSConnectOption,
     type=click.Path(dir_okay=False),
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -4165,12 +4163,12 @@ def write_manifest_notebook(
 @click.option(
     "--requirements-file",
     "-r",
-    cls=ProgOption,
+    cls=RSConnectOption,
     type=click.Path(exists=True, dir_okay=False),
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -4325,12 +4323,12 @@ def write_manifest_voila(
 @click.option(
     "--requirements-file",
     "-r",
-    cls=ProgOption,
+    cls=RSConnectOption,
     type=click.Path(dir_okay=False),
     help=(
         "Path to requirements file listing the project dependencies. "
         "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-        "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+        "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
         "Must be inside the project directory."
     ),
 )
@@ -4442,7 +4440,7 @@ def write_manifest_quarto(
         "table specifying app_mode and entrypoint. This will also write the environment file the "
         'manifest references (e.g. "requirements.txt"), regenerating it on each run unless it is '
         "itself the requirements source. Designed as the write-manifest partner for projects "
-        "scaffolded by '{prog} quickstart'."
+        "scaffolded by '{cli} quickstart'."
     ),
     no_args_is_help=True,
 )
@@ -4483,9 +4481,7 @@ def write_manifest_pyproject(
     output_params(ctx, locals().items())
 
     def quickstart_hint() -> str:
-        return "To create a new project with this section already populated, run: %s --help" % prog_command(
-            "quickstart"
-        )
+        return "To create a new project with this section already populated, run: %s --help" % cli_command("quickstart")
 
     pyproject_path = Path(directory) / "pyproject.toml"
     try:
@@ -4751,12 +4747,12 @@ def generate_write_manifest_python(
     @click.option(
         "--requirements-file",
         "-r",
-        cls=ProgOption,
+        cls=RSConnectOption,
         type=click.Path(dir_okay=False),
         help=(
             "Path to requirements file listing the project dependencies. "
             "Any file compatible with requirements.txt format, uv.lock, or pyproject.toml is accepted, "
-            "a requirements.txt.lock retrieved with '{prog} content get-lockfile' is also supported. "
+            "a requirements.txt.lock retrieved with '{cli} content get-lockfile' is also supported. "
             "Must be inside the project directory."
         ),
     )
@@ -5320,7 +5316,7 @@ def content_venv(
     if not uv_path:
         raise RSConnectException(
             "uv is required for `%s`. Make sure it's available in your PATH and try again."
-            % prog_command("content venv")
+            % cli_command("content venv")
         )
 
     def _python_version_from_header(header: str | None) -> str:
@@ -5398,7 +5394,7 @@ def content_venv(
         "is then dead. A record for a Posit Connect server is kept, because its content still "
         "exists and is still deployable, so the directory can go on deploying to both."
         "\n\n"
-        "FILE_OR_DIRECTORY is the same path you pass to `{prog} deploy`. It defaults to the "
+        "FILE_OR_DIRECTORY is the same path you pass to `{cli} deploy`. It defaults to the "
         "current directory."
     ),
     no_args_is_help=True,
@@ -5475,7 +5471,7 @@ def content_migrate_to_connect_cloud(
         raise RSConnectException(
             "`%s` requires a Posit Connect Cloud account. "
             "Pass --connect-cloud with -A/--account, or -n with a saved Connect Cloud nickname."
-            % prog_command("content migrate-to-connect-cloud")
+            % cli_command("content migrate-to-connect-cloud")
         )
 
     with cli_feedback("Migrating the deployment record"):

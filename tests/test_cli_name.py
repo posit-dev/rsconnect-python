@@ -14,7 +14,7 @@ from click.testing import CliRunner
 from rsconnect.api import RSConnectExecutor
 from rsconnect.main import cli
 from rsconnect.metadata import ServerStore
-from rsconnect.prog import PROG_META_KEY, prog_name
+from rsconnect.cli_name import CLI_NAME_META_KEY, cli_name
 
 
 def _posit_with_cli_mounted() -> click.Group:
@@ -86,7 +86,7 @@ class TestHelp:
     def test_no_help_page_shows_the_placeholder_or_rsconnect_commands(self, posit: click.Group):
         for path in _help_pages(cli, []):
             output = _invoke(posit, ["connect", *path, "--help"])
-            assert "{prog}" not in output, path
+            assert "{cli}" not in output, path
             # "rsconnect" alone may still name the R package or the rsconnect-python project.
             assert "rsconnect " not in output.replace("rsconnect R package", ""), (path, output)
 
@@ -101,7 +101,7 @@ class TestHelp:
     def test_standalone_help_names_rsconnect(self):
         output = " ".join(_invoke(cli, ["logout", "--help"]).split())
         assert "use 'rsconnect server remove' to delete the entry" in output
-        assert "{prog}" not in output
+        assert "{cli}" not in output
 
 
 class TestMessages:
@@ -139,19 +139,19 @@ class TestMessages:
         assert "`rsconnect content build ls` requires a Posit Connect server." in output
 
 
-class TestProgName:
+class TestCliName:
     def test_outside_a_command_it_is_rsconnect(self):
-        assert prog_name() == "rsconnect"
+        assert cli_name() == "rsconnect"
 
     def test_the_mounting_cli_can_name_it(self):
         @click.group()
         @click.pass_context
         def posit(ctx: click.Context) -> None:
-            ctx.meta[PROG_META_KEY] = "posit-cli connect"
+            ctx.meta[CLI_NAME_META_KEY] = "posit-cli connect"
 
         @posit.command()
         def which() -> None:
-            click.echo(prog_name())
+            click.echo(cli_name())
 
         posit.add_command(cli, "connect")
 
@@ -161,7 +161,7 @@ class TestProgName:
     def test_another_clis_context_is_not_a_mount(self):
         # mkdocs-click documents these commands while `mkdocs build` runs.
         with click.Context(click.Command("build"), info_name="mkdocs build"):
-            assert prog_name() == "rsconnect"
+            assert cli_name() == "rsconnect"
 
     def test_help_attributes_are_filled_in(self):
         # mkdocs-click reads these attributes rather than rendering help.
@@ -175,4 +175,4 @@ class TestProgName:
             for obj in (command, *command.params):
                 for attr in ("help", "short_help", "epilog"):
                     value = getattr(obj, attr, None)
-                    assert "{prog}" not in (value or ""), (command.name, getattr(obj, "name", None), attr)
+                    assert "{cli}" not in (value or ""), (command.name, getattr(obj, "name", None), attr)

@@ -15,7 +15,7 @@ import jwt
 from .exception import RSConnectException
 from .http_support import HTTPResponse, JsonData
 from .models import BootstrapOutputDTO
-from .prog import prog_command
+from .cli_name import cli_command
 
 DEFAULT_ISSUER = "rsconnect-python"
 DEFAULT_AUDIENCE = "rsconnect"
@@ -126,7 +126,7 @@ def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonDa
     elif status == 404:
         message = (
             "Unable to find provisioning endpoint. Please check your '%s --server' "
-            "parameter and your Connect configuration." % prog_command("server bootstrap")
+            "parameter and your Connect configuration." % cli_command("server bootstrap")
         )
 
     output["message"] = message
