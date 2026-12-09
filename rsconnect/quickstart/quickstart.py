@@ -30,7 +30,7 @@ import click
 
 from ..exception import RSConnectException
 from ..models import AppMode, AppModes
-from ..prog import prog_command, prog_name
+from ..cli_name import cli_command, cli_name
 
 
 # Project name rule: lowercase ASCII letter start, only lowercase letters /
@@ -256,7 +256,7 @@ class TemplateSpec:
         :class:`string.Template` against ``$name`` and ``$requires_python``.
     :param str readme_template: path under ``rsconnect/quickstart/templates/``
         of the per-mode ``README.md`` template. Substituted via
-        :class:`string.Template` against ``$name`` and ``$prog``.
+        :class:`string.Template` against ``$name`` and ``$cli``.
     :param tuple local_run_command: argv form of the documented local-run
         command, used by the post-scaffold stdout summary. Tokens containing
         ``"$name"`` are substituted at scaffold time.
@@ -383,7 +383,7 @@ def lookup_template(app_type: str) -> TemplateSpec:
         )
     if app_mode not in _REGISTRY:
         raise RSConnectException(
-            f"`{prog_command('quickstart')}` does not yet support {app_type!r}. "
+            f"`{cli_command('quickstart')}` does not yet support {app_type!r}. "
             f"Supported types: " + ", ".join(_supported_aliases())
         )
     return _REGISTRY[app_mode]
@@ -455,9 +455,9 @@ def _render_pyproject(*, name: str, spec: TemplateSpec, requires_python: str) ->
 def _render_readme(*, name: str, spec: TemplateSpec) -> str:
     # The per-mode template owns every literal line of the README, including
     # the mode's local-run command, the deploy command, and any notes. Only
-    # ``$name`` and ``$prog``, the name this CLI was invoked as, vary at
+    # ``$name`` and ``$cli``, the name this CLI was invoked as, vary at
     # scaffold time.
-    return string.Template(_load_template(spec.readme_template)).substitute(name=name, prog=prog_name())
+    return string.Template(_load_template(spec.readme_template)).substitute(name=name, cli=cli_name())
 
 
 def _format_local_run(spec: TemplateSpec, *, name: str) -> str:
@@ -519,6 +519,6 @@ def _emit_summary(target: pathlib.Path, *, name: str, spec: TemplateSpec, requir
     click.echo(f"Python requirement: {requires_python} (from {source})")
     click.echo(f"To get started:  cd {name}")
     click.echo(f"To run locally:  {_format_local_run(spec, name=name)}")
-    click.echo(f"To deploy:       {prog_command('deploy pyproject')} .")
+    click.echo(f"To deploy:       {cli_command('deploy pyproject')} .")
     for note in spec.notes:
         click.echo(f"Note: {note}")
