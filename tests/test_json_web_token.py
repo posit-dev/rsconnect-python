@@ -1,6 +1,10 @@
 import re
+import socket
+import ssl
 import tempfile
+from http.client import HTTPException
 from unittest import TestCase
+from unittest.mock import patch
 import pytest
 import json
 import jwt
@@ -9,7 +13,7 @@ from datetime import datetime, timedelta, UTC
 import os
 from rsconnect.exception import RSConnectException
 
-from rsconnect.http_support import HTTPResponse
+from rsconnect.http_support import HTTPResponse, HTTPServer
 
 from rsconnect.json_web_token import (
     BOOTSTRAP_EXP,
@@ -39,6 +43,61 @@ def are_unix_timestamps_approx_equal(a, b):
     Timestamps are recorded as the number of seconds since the epoch
     """
     return abs(a - b) <= 1
+
+
+@pytest.mark.parametrize(
+    "exception_type, expected_message",
+    [
+        (
+            ssl.SSLCertVerificationError,
+            "TLS certificate verification failed. Check the server certificate and trust settings.",
+        ),
+        (ssl.SSLError, "The TLS connection failed. Check the server TLS configuration."),
+        (
+            TimeoutError,
+            "The connection to the bootstrap server timed out. Check the server address and network connection.",
+        ),
+        (
+            socket.gaierror,
+            "Unable to resolve the bootstrap server hostname. Check the server address and DNS configuration.",
+        ),
+        (
+            socket.herror,
+            "Unable to resolve the bootstrap server hostname. Check the server address and DNS configuration.",
+        ),
+        (
+            ConnectionRefusedError,
+            "The bootstrap server refused the connection. Check the server address and that Connect is running.",
+        ),
+        (
+            HTTPException,
+            "Unable to complete the bootstrap HTTP request. Check the server address and Connect configuration.",
+        ),
+        (OSError, "Unable to connect to the bootstrap server. Check the server address and network connection."),
+    ],
+)
+def test_bootstrap_transport_failure(exception_type, expected_message):
+    secret = "user:secret@example.test/?token=private"
+    server = HTTPServer(f"http://{secret}")
+    with patch("http.client.HTTPConnection.request", side_effect=exception_type(secret)):
+        response = server.post("/bootstrap")
+
+    assert isinstance(response, HTTPResponse)
+    with pytest.raises(RSConnectException) as excinfo:
+        parse_client_response(response)
+    assert excinfo.value.message == expected_message
+    assert secret not in str(excinfo.value)
+
+
+def test_bootstrap_unknown_transport_failure_is_scrubbed():
+    secret = "user:secret@example.test/?token=private"
+    response = HTTPResponse(f"https://{secret}", exception=RuntimeError(secret))
+    with pytest.raises(RSConnectException) as excinfo:
+        parse_client_response(response)
+    assert excinfo.value.message == (
+        "Unable to connect to the bootstrap server. Check the server address and network connection."
+    )
+    assert secret not in str(excinfo.value)
 
 
 class TestJsonWebToken(TestCase):
@@ -155,16 +214,6 @@ class TestJsonWebToken(TestCase):
         unauthorized_response.json_data = {}
         self.assertEqual(parse_client_response(unauthorized_response), (401, {}))
 
-        # A transport error may include the full URL, including credentials.
-        sensitive_url = "https://user:secret@example.test/?token=private"
-        exception_response = HTTPResponse(sensitive_url, exception=ConnectionRefusedError(sensitive_url))
-        with pytest.raises(RSConnectException) as excinfo:
-            parse_client_response(exception_response)
-        self.assertEqual(
-            excinfo.value.message,
-            "Unable to connect to the bootstrap server. Check the server address and network connection.",
-        )
-
     def test_jwt_encoder_constructor(self):
         encoder = JWTEncoder("issuer", "audience", self.secret_key)
 
@@ -215,9 +264,8 @@ class TestJsonWebToken(TestCase):
             (
                 404,
                 {"api_key": ""},
-                "Bootstrap failed with HTTP 404. Unable to find provisioning endpoint. "
-                "Connect 2022.10.0 or later provides it. Check your 'rsconnect bootstrap --server' parameter "
-                "and your Connect configuration.",
+                "Bootstrap failed with HTTP 404. Bootstrap endpoint not found. "
+                "Check the server address and Connect configuration.",
             ),
             (500, {"something": "else"}, "Bootstrap failed with HTTP 500. Unexpected response status."),
             (500, {"api_key": api_key}, "Bootstrap failed with HTTP 500. Unexpected response status."),

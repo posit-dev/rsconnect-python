@@ -585,15 +585,10 @@ class RSConnectClient(BearerTokenHTTPServer):
         return response
 
     def bootstrap(self) -> HTTPResponse:
-        # The caller needs the status of every response, so the requests go through a client that keeps the
-        # raw HTTPResponse. This client does not call .handle_bad_response(); the caller reports the error.
-        raw_client = _StatusKeepingClient(self._server)
-        response = cast(HTTPResponse, raw_client.post("v1/bootstrap"))
-        # Connect versions before 2024.05.0 only provide the experimental endpoint. The server version
-        # is not exposed to unauthenticated requests, so fall back based on the 404 instead.
-        if response.status == 404:
-            response = cast(HTTPResponse, raw_client.post("v1/experimental/bootstrap"))
-        return response
+        # Bootstrap must inspect the HTTP status even when Connect returns JSON.
+        client = _StatusKeepingClient(self._server, cookies=self._cookies)
+        client._suppress_oauth_response_logging = True
+        return cast(HTTPResponse, client.post("v1/bootstrap"))
 
     def server_settings(self) -> ServerSettings:
         response = cast(ServerSettings | HTTPResponse, self.get("server_settings"))

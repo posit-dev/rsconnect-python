@@ -1,5 +1,4 @@
 import hashlib
-import inspect
 import json
 import logging
 import os
@@ -2230,12 +2229,6 @@ See command help for further details."
         assert env_management_callback(ctx, None, False) is True
 
 
-def _runner() -> CliRunner:
-    # Click 8.2 removed mix_stderr and always keeps stdout and stderr apart.
-    options = {"mix_stderr": False} if "mix_stderr" in inspect.signature(CliRunner).parameters else {}
-    return CliRunner(**options)
-
-
 def _bootstrap_args(server: str) -> list[str]:
     return ["bootstrap", "--server", server, "--jwt-keypath", "tests/testdata/jwt/secret.key", "--insecure"]
 
@@ -2261,7 +2254,6 @@ class TestBootstrap(TestCase):
     def setUp(self):
         self.mock_server = "http://localhost:8080"
         self.mock_uri = "http://localhost:8080/__api__/v1/bootstrap"
-        self.mock_experimental_uri = "http://localhost:8080/__api__/v1/experimental/bootstrap"
         self.jwt_keypath = "tests/testdata/jwt/secret.key"
         self.jwt_env_secret = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU="
 
@@ -2274,8 +2266,7 @@ class TestBootstrap(TestCase):
             "--insecure",
         ]
 
-    def create_bootstrap_mock_callback(self, status, json_data, expected_uri=None):
-        expected_uri = expected_uri or self.mock_uri
+    def create_bootstrap_mock_callback(self, status, json_data):
 
         def request_callback(request, uri, response_headers):
             # verify auth header is sent correctly
@@ -2286,7 +2277,7 @@ class TestBootstrap(TestCase):
             self.assertTrue(has_jwt_structure(auth_split[1]))
 
             # verify uri
-            self.assertEqual(uri, expected_uri)
+            self.assertEqual(uri, self.mock_uri)
 
             return [status, {"Content-Type": "application/json"}, json.dumps(json_data)]
 
@@ -2304,34 +2295,6 @@ class TestBootstrap(TestCase):
             httpretty.POST,
             self.mock_uri,
             body=callback,
-        )
-
-        runner = CliRunner()
-        result = runner.invoke(cli, self.default_cli_args)
-
-        self.assertEqual(result.exit_code, 0, result.output)
-
-        json_output = json.loads(result.output)
-        expected_output = json.loads(open("tests/testdata/initial-admin-responses/success.json").read())
-        self.assertEqual(json_output, expected_output)
-
-    @httpretty.activate(verbose=True, allow_net_connect=False)
-    def test_bootstrap_experimental_fallback(self):
-        """
-        Fall back to the experimental endpoint on Connect versions before 2024.05.0
-        """
-
-        httpretty.register_uri(
-            httpretty.POST,
-            self.mock_uri,
-            body=self.create_bootstrap_mock_callback(404, {}),
-        )
-        httpretty.register_uri(
-            httpretty.POST,
-            self.mock_experimental_uri,
-            body=self.create_bootstrap_mock_callback(
-                200, {"api_key": "testapikey123"}, expected_uri=self.mock_experimental_uri
-            ),
         )
 
         runner = CliRunner()
@@ -2483,7 +2446,7 @@ class TestBootstrap(TestCase):
 
         httpretty.register_uri(httpretty.POST, self.mock_uri, body=callback)
 
-        runner = _runner()
+        runner = CliRunner(mix_stderr=False)
         result = runner.invoke(cli, self.default_cli_args + ["--raw"])
 
         self.assertEqual(result.exit_code, 1, result.output)
@@ -2502,10 +2465,7 @@ class TestBootstrapFailure:
     """
 
     SERVER = "http://localhost:8080"
-    ENDPOINTS = (
-        "http://localhost:8080/__api__/v1/bootstrap",
-        "http://localhost:8080/__api__/v1/experimental/bootstrap",
-    )
+    ENDPOINT = "http://localhost:8080/__api__/v1/bootstrap"
 
     @pytest.mark.parametrize(
         "status, body, content_type, expected_stderr",
@@ -2525,9 +2485,8 @@ class TestBootstrapFailure:
                 404,
                 "{}",
                 _JSON,
-                "Error: Bootstrap failed with HTTP 404. Unable to find provisioning endpoint. "
-                "Connect 2022.10.0 or later provides it. Check your 'rsconnect bootstrap --server' parameter "
-                "and your Connect configuration.\n",
+                "Error: Bootstrap failed with HTTP 404. Bootstrap endpoint not found. "
+                "Check the server address and Connect configuration.\n",
                 id="404",
             ),
             pytest.param(
@@ -2584,16 +2543,15 @@ class TestBootstrapFailure:
         seen_tokens: list[str] = []
 
         with httpretty.enabled(allow_net_connect=False):
-            for endpoint in self.ENDPOINTS:
-                httpretty.register_uri(
-                    httpretty.POST, endpoint, body=_bootstrap_responder(status, body, content_type, seen_tokens)
-                )
-            result = _runner().invoke(cli, _bootstrap_args(self.SERVER))
+            httpretty.register_uri(
+                httpretty.POST, self.ENDPOINT, body=_bootstrap_responder(status, body, content_type, seen_tokens)
+            )
+            result = CliRunner(mix_stderr=False).invoke(cli, _bootstrap_args(self.SERVER))
 
         assert result.exit_code == 1, result.output
         assert result.stdout == ""
         assert result.stderr == expected_stderr
-        assert seen_tokens, "bootstrap should send a JWT"
+        assert len(seen_tokens) == 1, "bootstrap should send one authenticated request"
         for token in seen_tokens:
             assert token not in result.stdout
             assert token not in result.stderr
@@ -2603,6 +2561,7 @@ class TestBootstrapFailure:
         [
             pytest.param(500, "{}", (), id="500"),
             pytest.param(200, json.dumps({"api_key": "abc123"}), (), id="200"),
+            pytest.param(200, json.dumps("unexpected-secret"), ("unexpected-secret",), id="bare-secret"),
             pytest.param(201, json.dumps({"api_key": "leaked-key-201"}), ("leaked-key-201",), id="201-with-api-key"),
         ],
     )
@@ -2611,17 +2570,16 @@ class TestBootstrapFailure:
         seen_tokens: list[str] = []
 
         with httpretty.enabled(allow_net_connect=False):
-            for endpoint in self.ENDPOINTS:
-                httpretty.register_uri(
-                    httpretty.POST, endpoint, body=_bootstrap_responder(status, body, _JSON, seen_tokens)
-                )
-            result = _runner().invoke(cli, _bootstrap_args(self.SERVER) + ["-vv"])
+            httpretty.register_uri(
+                httpretty.POST, self.ENDPOINT, body=_bootstrap_responder(status, body, _JSON, seen_tokens)
+            )
+            result = CliRunner(mix_stderr=False).invoke(cli, _bootstrap_args(self.SERVER) + ["-vv"])
 
         # httpretty logs each raw request at DEBUG, so only rsconnect records are checked here.
         rsconnect_log = "\n".join(
             record.getMessage() for record in caplog.records if record.name.startswith("rsconnect")
         )
-        assert seen_tokens, "bootstrap should send a JWT"
+        assert len(seen_tokens) == 1, "bootstrap should send one authenticated request"
         for token in seen_tokens:
             assert token not in result.stdout
             assert token not in result.stderr
@@ -2631,61 +2589,19 @@ class TestBootstrapFailure:
             assert secret not in result.stderr
             assert secret not in rsconnect_log
 
-    def test_server_error_on_v1_does_not_fall_back(self):
-        """
-        Only a 404 from the v1 endpoint falls back to the experimental endpoint. A 500 must not reach it.
-        """
-        experimental_requests: list[str] = []
-
-        def experimental_callback(request, uri, response_headers):
-            experimental_requests.append(uri)
-            return [200, {"Content-Type": _JSON}, json.dumps({"api_key": "fallback-key"})]
-
-        with httpretty.enabled(allow_net_connect=False):
-            httpretty.register_uri(httpretty.POST, self.ENDPOINTS[0], body=_bootstrap_responder(500, "{}", _JSON, []))
-            httpretty.register_uri(httpretty.POST, self.ENDPOINTS[1], body=experimental_callback)
-            result = _runner().invoke(cli, _bootstrap_args(self.SERVER))
-
-        assert result.exit_code == 1, result.output
-        assert result.stdout == ""
-        assert result.stderr == "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n"
-        assert experimental_requests == []
-
-    def test_not_found_on_v1_falls_back_and_hides_key_from_failure(self):
-        """
-        A 404 from v1 falls back to the experimental endpoint. Its failure response must not show the key.
-        """
-        seen_tokens: list[str] = []
-
-        with httpretty.enabled(allow_net_connect=False):
-            httpretty.register_uri(httpretty.POST, self.ENDPOINTS[0], body=_bootstrap_responder(404, "{}", _JSON, []))
-            httpretty.register_uri(
-                httpretty.POST,
-                self.ENDPOINTS[1],
-                body=_bootstrap_responder(201, json.dumps({"api_key": "leaked-key-201"}), _JSON, seen_tokens),
-            )
-            result = _runner().invoke(cli, _bootstrap_args(self.SERVER))
-
-        assert seen_tokens, "the experimental endpoint should receive the JWT"
-        assert result.exit_code == 1, result.output
-        assert result.stdout == ""
-        assert result.stderr == "Error: Bootstrap failed with HTTP 201. Unexpected response status.\n"
-        assert "leaked-key-201" not in result.stdout
-        assert "leaked-key-201" not in result.stderr
-
     def test_connection_refused_exits_1(self):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         # The listener is closed, so nothing accepts the connection.
         server = f"http://127.0.0.1:{port}"
-        result = _runner().invoke(cli, _bootstrap_args(server))
+        result = CliRunner(mix_stderr=False).invoke(cli, _bootstrap_args(server))
 
         assert result.exit_code == 1, result.output
         assert result.stdout == ""
         assert (
-            result.stderr
-            == "Error: Unable to connect to the bootstrap server. Check the server address and network connection.\n"
+            result.stderr == "Error: The bootstrap server refused the connection. "
+            "Check the server address and that Connect is running.\n"
         )
 
 

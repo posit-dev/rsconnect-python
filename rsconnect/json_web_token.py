@@ -7,7 +7,10 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import socket
+import ssl
 from datetime import datetime, timedelta, UTC
+from http.client import HTTPException
 from typing import Any
 
 import jwt
@@ -79,14 +82,28 @@ def parse_client_response(response: HTTPResponse) -> tuple[int, JsonData]:
     Raises RSConnectException when the request did not reach the server.
     """
 
-    # Both the URL and transport error can contain credentials.
+    # Both the URL and transport error can contain credentials, so use fixed messages.
     if response.exception is not None:
-        raise RSConnectException(
-            "Unable to connect to the bootstrap server. Check the server address and network connection."
-        )
+        raise RSConnectException(_bootstrap_transport_message(response.exception))
 
     status = response.status if response.status is not None else 500
     return status, response.json_data
+
+
+def _bootstrap_transport_message(exception: Exception) -> str:
+    if isinstance(exception, ssl.SSLCertVerificationError):
+        return "TLS certificate verification failed. Check the server certificate and trust settings."
+    if isinstance(exception, ssl.SSLError):
+        return "The TLS connection failed. Check the server TLS configuration."
+    if isinstance(exception, TimeoutError):
+        return "The connection to the bootstrap server timed out. Check the server address and network connection."
+    if isinstance(exception, (socket.gaierror, socket.herror)):
+        return "Unable to resolve the bootstrap server hostname. Check the server address and DNS configuration."
+    if isinstance(exception, ConnectionRefusedError):
+        return "The bootstrap server refused the connection. Check the server address and that Connect is running."
+    if isinstance(exception, HTTPException):
+        return "Unable to complete the bootstrap HTTP request. Check the server address and Connect configuration."
+    return "Unable to connect to the bootstrap server. Check the server address and network connection."
 
 
 def produce_bootstrap_output(status: int, json_data: JsonData) -> dict[str, int | str]:
@@ -124,10 +141,7 @@ def _bootstrap_failure_message(status: int) -> str:
     elif status == 403:
         detail = "Unable to provision initial admin. Please check status of Connect database."
     elif status == 404:
-        detail = (
-            "Unable to find provisioning endpoint. Connect 2022.10.0 or later provides it. "
-            "Check your 'rsconnect bootstrap --server' parameter and your Connect configuration."
-        )
+        detail = "Bootstrap endpoint not found. Check the server address and Connect configuration."
     else:
         detail = "Unexpected response status."
 
