@@ -3340,29 +3340,40 @@ def entrypoint_content(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("path", "entrypoint", "allow_directory", "expected"),
+    ("path", "extra_files", "entrypoint", "allow_directory", "expected"),
     [
-        pytest.param("doc.qmd", None, True, "doc.qmd", id="document-only"),
-        pytest.param("sub", None, True, "sub", id="project-directory"),
-        pytest.param(None, "doc.qmd", True, "doc.qmd", id="entrypoint-only"),
-        pytest.param(".", "doc.qmd", True, "doc.qmd", id="current-directory"),
-        pytest.param("sub", "doc.qmd", True, os.path.join("sub", "doc.qmd"), id="subdirectory"),
-        pytest.param("doc.qmd", "doc.qmd", True, "doc.qmd", id="same-document"),
-        pytest.param(os.path.join("sub", "doc.qmd"), "doc.qmd", True, os.path.join("sub", "doc.qmd"), id="same-in-dir"),
+        pytest.param("doc.qmd", (), None, True, ("doc.qmd", ()), id="document-only"),
+        pytest.param("sub", (), None, True, ("sub", ()), id="project-directory"),
+        pytest.param(None, (), "doc.qmd", True, ("doc.qmd", ()), id="entrypoint-only"),
+        pytest.param(".", (), "doc.qmd", True, ("doc.qmd", ()), id="current-directory"),
+        pytest.param("sub", (), "doc.qmd", True, (os.path.join("sub", "doc.qmd"), ()), id="subdirectory"),
+        pytest.param("doc.qmd", (), "doc.qmd", True, ("doc.qmd", ()), id="same-document"),
+        pytest.param(
+            os.path.join("sub", "doc.qmd"), (), "doc.qmd", True, (os.path.join("sub", "doc.qmd"), ()), id="same-in-dir"
+        ),
         pytest.param(
             os.path.join("sub", "doc.qmd"),
+            (),
             os.path.join("sub", "doc.qmd"),
             True,
-            os.path.join("sub", "doc.qmd"),
+            (os.path.join("sub", "doc.qmd"), ()),
             id="same-from-cwd",
         ),
-        pytest.param("sub", "nb.ipynb", False, os.path.join("sub", "nb.ipynb"), id="notebook-in-directory"),
+        pytest.param("sub", (), "nb.ipynb", False, (os.path.join("sub", "nb.ipynb"), ()), id="notebook-in-directory"),
+        # The first positional is an extra file when it is neither a directory nor the entrypoint.
+        pytest.param("other.qmd", (), "doc.qmd", True, ("doc.qmd", ("other.qmd",)), id="first-is-extra"),
+        pytest.param(
+            "other.qmd", ("nb.ipynb",), "doc.qmd", True, ("doc.qmd", ("other.qmd", "nb.ipynb")), id="all-extra"
+        ),
+        pytest.param(
+            "sub", ("other.qmd",), "doc.qmd", True, (os.path.join("sub", "doc.qmd"), ("other.qmd",)), id="dir"
+        ),
     ],
 )
-def test_resolve_entrypoint_target(entrypoint_content, path, entrypoint, allow_directory, expected):
+def test_resolve_entrypoint_target(entrypoint_content, path, extra_files, entrypoint, allow_directory, expected):
     from rsconnect.main import resolve_entrypoint_target
 
-    assert resolve_entrypoint_target(path, entrypoint, "FILE_OR_DIRECTORY", allow_directory) == expected
+    assert resolve_entrypoint_target(path, extra_files, entrypoint, "FILE_OR_DIRECTORY", allow_directory) == expected
 
 
 @pytest.mark.parametrize(
@@ -3371,7 +3382,7 @@ def test_resolve_entrypoint_target(entrypoint_content, path, entrypoint, allow_d
         pytest.param(None, None, True, "Missing argument 'FILE'", id="neither"),
         pytest.param(".", "missing.qmd", True, "The entrypoint 'missing.qmd' does not exist in '.'", id="missing"),
         pytest.param(".", "sub", True, "The entrypoint 'sub' does not exist in '.'", id="entrypoint-is-directory"),
-        pytest.param("doc.qmd", "other.qmd", True, "The entrypoint 'other.qmd' is not the document", id="different"),
+        pytest.param("doc.qmd", "missing.qmd", True, "The entrypoint 'missing.qmd' does not exist in '.'", id="extra"),
         pytest.param("sub", None, False, "'sub' is a directory. Give the document as FILE", id="directory-only"),
     ],
 )
@@ -3379,7 +3390,7 @@ def test_resolve_entrypoint_target_errors(entrypoint_content, path, entrypoint, 
     from rsconnect.main import resolve_entrypoint_target
 
     with pytest.raises(click.UsageError, match=re.escape(message)):
-        resolve_entrypoint_target(path, entrypoint, "FILE", allow_directory)
+        resolve_entrypoint_target(path, (), entrypoint, "FILE", allow_directory)
 
 
 @pytest.mark.parametrize(
@@ -3429,5 +3440,49 @@ def test_document_commands_accept_entrypoint(entrypoint_content, command, docume
 def test_notebook_commands_reject_directory_without_entrypoint(entrypoint_content, command):
     result = CliRunner().invoke(cli, [*command, "sub"])
 
-    assert result.exit_code != 0
+    assert result.exit_code == 2
     assert "'sub' is a directory." in result.output
+    assert "Internal error" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("command", "document"),
+    [
+        (["deploy", "quarto"], "doc.qmd"),
+        (["write-manifest", "quarto"], "doc.qmd"),
+        (["deploy", "notebook"], "nb.ipynb"),
+        (["write-manifest", "notebook"], "nb.ipynb"),
+    ],
+)
+def test_document_commands_report_bad_entrypoint_as_usage_error(entrypoint_content, command, document):
+    result = CliRunner().invoke(cli, [*command, "--entrypoint", "missing" + os.path.splitext(document)[1]])
+
+    assert result.exit_code == 2
+    assert "does not exist in '.'" in result.output
+    assert "Internal error" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("command", "document", "reached"),
+    [
+        (["deploy", "quarto"], "doc.qmd", "rsconnect.main.validate_extra_files"),
+        (["write-manifest", "quarto"], "doc.qmd", "rsconnect.main.quarto_inspect"),
+        (["deploy", "notebook"], "nb.ipynb", "rsconnect.main.validate_extra_files"),
+        (["write-manifest", "notebook"], "nb.ipynb", "rsconnect.main.validate_file_is_notebook"),
+    ],
+)
+def test_document_commands_take_extra_files_after_entrypoint(entrypoint_content, command, document, reached):
+    # With --entrypoint and no path, the positionals are all extra files.
+    (entrypoint_content / "extra.txt").write_text("x")
+    with (
+        mock.patch("rsconnect.main.which_quarto", return_value="quarto"),
+        mock.patch("rsconnect.main.validate_extra_files", side_effect=lambda _dir, files: list(files)),
+        mock.patch(reached, side_effect=RSConnectException("document reached")) as target,
+    ):
+        result = CliRunner().invoke(cli, [*command, "--entrypoint", document, "extra.txt"])
+
+    assert "document reached" in result.output, result.output
+    if reached.endswith("validate_extra_files"):
+        assert target.call_args.args == ("", ("extra.txt",))
+    else:
+        assert target.call_args.args[-1] == document

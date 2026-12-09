@@ -162,6 +162,9 @@ def cli_exception_handler(func: Callable[P, T]) -> Callable[P, T]:
 
         try:
             result = func(*args, **kwargs)
+        except click.ClickException:
+            # Click reports usage errors itself, with the usage line and its own exit code.
+            raise
         except RSConnectException as exc:
             failed("Error: " + exc.message)
         except Exception as exc:
@@ -2213,16 +2216,25 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
         )
 
 
-def resolve_entrypoint_target(path: str | None, entrypoint: str | None, argument: str, allow_directory: bool) -> str:
-    """The document (or, with allow_directory, the project directory) that a document command acts on.
+def resolve_entrypoint_target(
+    path: str | None,
+    extra_files: Sequence[str],
+    entrypoint: str | None,
+    argument: str,
+    allow_directory: bool,
+) -> tuple[str, tuple[str, ...]]:
+    """The document (or, with allow_directory, the project directory) that a document command acts on,
+    and the extra files to include with it.
 
     `--entrypoint` names a document relative to the positional path (default: the current
     directory), so `deploy quarto DIR --entrypoint doc.qmd` is the same as `deploy quarto DIR/doc.qmd`.
-    When the positional path is itself a document, `--entrypoint` must name that same document.
+    With `--entrypoint`, the first positional is the path only when it is a directory or the entrypoint
+    document itself. Otherwise it is the first extra file, as in `deploy quarto -e doc.qmd extra.txt`.
 
     :param argument: the positional argument's name in help, for messages.
     :param allow_directory: whether the positional path may be a directory without `--entrypoint`.
     """
+    extra_files = tuple(extra_files)
     if entrypoint is None:
         if path is None:
             raise click.UsageError(f"Missing argument '{argument}'.")
@@ -2230,27 +2242,24 @@ def resolve_entrypoint_target(path: str | None, entrypoint: str | None, argument
             raise click.UsageError(
                 f"'{path}' is a directory. Give the document as {argument}, or name it with --entrypoint."
             )
-        return path
+        return path, extra_files
 
-    if path is None:
-        path = "."
+    if path is not None and not isdir(path):
+        candidates = [join(dirname(path), entrypoint), entrypoint]
+        if any(os.path.isfile(each) and os.path.samefile(each, path) for each in candidates):
+            return path, extra_files
+        # The first positional is an extra file, so the path is the default.
+        extra_files = (path, *extra_files)
+        path = None
 
-    if isdir(path):
-        document = join(path, entrypoint)
-        if not os.path.isfile(document):
-            raise click.UsageError(
-                f"The entrypoint '{entrypoint}' does not exist in '{path}'. "
-                f"Give --entrypoint as the path of the document relative to {argument}."
-            )
-        return os.path.normpath(document)
-
-    candidates = [join(dirname(path), entrypoint), entrypoint]
-    if not any(os.path.isfile(each) and os.path.samefile(each, path) for each in candidates):
+    directory = "." if path is None else path
+    document = join(directory, entrypoint)
+    if not os.path.isfile(document):
         raise click.UsageError(
-            f"The entrypoint '{entrypoint}' is not the document '{path}'. "
-            f"Give either the document or its directory as {argument}, with --entrypoint naming the document."
+            f"The entrypoint '{entrypoint}' does not exist in '{directory}'. "
+            f"Give --entrypoint as the path of the document relative to {argument}."
         )
-    return path
+    return os.path.normpath(document), extra_files
 
 
 # noinspection SpellCheckingInspection,DuplicatedCode
@@ -2386,7 +2395,7 @@ def deploy_notebook(
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
 
-    file = resolve_entrypoint_target(file, entrypoint, "FILE", False)
+    file, extra_files = resolve_entrypoint_target(file, extra_files, entrypoint, "FILE", False)
 
     # TODO: This used to save a value in kwargs["extra_files"] which would get passed to
     # the executor and stored there, but it looks like that value was never read.
@@ -3302,7 +3311,9 @@ def deploy_quarto(
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
 
-    file_or_directory = resolve_entrypoint_target(file_or_directory, entrypoint, "FILE_OR_DIRECTORY", True)
+    file_or_directory, extra_files = resolve_entrypoint_target(
+        file_or_directory, extra_files, entrypoint, "FILE_OR_DIRECTORY", True
+    )
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):
@@ -4163,7 +4174,7 @@ def write_manifest_notebook(
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
-    file = resolve_entrypoint_target(file, entrypoint, "FILE", False)
+    file, extra_files = resolve_entrypoint_target(file, extra_files, entrypoint, "FILE", False)
     with cli_feedback("Checking arguments"):
         validate_file_is_notebook(file)
 
@@ -4457,7 +4468,9 @@ def write_manifest_quarto(
     set_verbosity(verbose)
     output_params(ctx, locals().items())
 
-    file_or_directory = resolve_entrypoint_target(file_or_directory, entrypoint, "FILE_OR_DIRECTORY", True)
+    file_or_directory, extra_files = resolve_entrypoint_target(
+        file_or_directory, extra_files, entrypoint, "FILE_OR_DIRECTORY", True
+    )
 
     base_dir = file_or_directory
     if not isdir(file_or_directory):
