@@ -38,7 +38,7 @@ from typing import (
 from collections.abc import Callable, Iterator, Sequence
 from urllib.parse import urlsplit
 
-from . import entrypoint as entrypoints
+from . import entrypoints
 from . import metadata
 
 from .environment import Environment, list_environment_dirs, is_environment_dir

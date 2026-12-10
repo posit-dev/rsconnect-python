@@ -82,7 +82,7 @@ from .api import (
     SPCSConnectServer,
     server_supports_git_metadata,
 )
-from . import entrypoint as entrypoints
+from . import entrypoints
 from .bundle import (
     default_title_from_bundle,
     default_title_from_manifest,

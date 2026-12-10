@@ -5,7 +5,7 @@ import re
 import click
 import pytest
 
-from rsconnect import entrypoint as entrypoints
+from rsconnect import entrypoints
 from rsconnect.exception import RSConnectException
 from rsconnect.models import AppModes
 from rsconnect.shiny_express import escape_to_var_name

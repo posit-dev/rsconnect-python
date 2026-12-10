@@ -23,7 +23,7 @@ from warnings import warn
 import click
 
 from . import api
-from . import entrypoint as entrypoints
+from . import entrypoints
 from .bundle import (
     make_api_bundle,
     make_quarto_source_bundle,
