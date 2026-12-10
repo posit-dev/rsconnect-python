@@ -223,6 +223,6 @@ jobs:
         with:
           version: ${{ matrix.version }}
           # License file valid until 2026-12-05
-          license: ${{ secrets.CONNECT_LICENSE_FILE }}
+          license: ${{ secrets.CONNECT_LICENSE_TESTING }}
           command: |
             uv run --no-sync --group test ./scripts/runtests
