@@ -31,7 +31,7 @@ def respond(text):
     return wsgi
 
 app = respond(b"{marker}")
-alt = respond(b"alt-{marker}")
+alt = respond(b"{marker}-alt")
 """
 
 ASGI = """
@@ -44,21 +44,21 @@ def respond(text):
     return asgi
 
 app = respond(b"{marker}")
-alt = respond(b"alt-{marker}")
+alt = respond(b"{marker}-alt")
 """
 
 SHINY = """
 from shiny import App, ui
 
 app = App(ui.page_fluid("{marker}"), None)
-alt = App(ui.page_fluid("alt-{marker}"), None)
+alt = App(ui.page_fluid("{marker}-alt"), None)
 """
 
 GRADIO = """
 import gradio as gr
 
 app = gr.Blocks(title="{marker}")
-alt = gr.Blocks(title="alt-{marker}")
+alt = gr.Blocks(title="{marker}-alt")
 """
 
 STREAMLIT = """
@@ -122,18 +122,24 @@ FILE_MODES = {
 
 MODES = {**IMPORT_MODES, **FILE_MODES}
 
+# No marker is part of another, or likely to turn up in a framework's own page.
+TOP = "ran-top-app"
+TOP_ALT = "ran-top-app-alt"
+NESTED = "ran-nested-app"
+MARKERS = (TOP, TOP_ALT, NESTED)
+
 # What each entrypoint spelling runs, or None when the content must fail to start.
 IMPORT_ENTRYPOINTS = {
-    "app": "top",
-    "app.py": "top",
-    "app:alt": "alt-top",
-    "pkg.app": "nested",
+    "app": TOP,
+    "app.py": TOP,
+    "app:alt": TOP_ALT,
+    "pkg.app": NESTED,
     "missing": None,
 }
 FILE_ENTRYPOINTS = {
-    "app": "top",
-    "app.py": "top",
-    "pkg/app.py": "nested",
+    "app": TOP,
+    "app.py": TOP,
+    "pkg/app.py": NESTED,
     "app:app": None,
     "missing": None,
 }
@@ -149,8 +155,8 @@ CASES = [
 def write_bundle(directory: Path, mode: Mode) -> None:
     (directory / "pkg").mkdir()
     (directory / "pkg" / "__init__.py").write_text("")
-    (directory / "app.py").write_text(mode.source.format(marker="top"))
-    (directory / "pkg" / "app.py").write_text(mode.source.format(marker="nested"))
+    (directory / "app.py").write_text(mode.source.format(marker=TOP))
+    (directory / "pkg" / "app.py").write_text(mode.source.format(marker=NESTED))
     (directory / "requirements.txt").write_text(mode.requirements)
     for name, content in mode.files.items():
         (directory / name).parent.mkdir(exist_ok=True)
@@ -161,7 +167,11 @@ def write_bundle(directory: Path, mode: Mode) -> None:
 def server_python() -> str:
     """A Python the server has, so the tests do not depend on the Python that runs them."""
     client = RSConnectClient(RSConnectServer(require_connect(), require_api_key()))
-    versions = [each["version"] for each in client.python_settings()["installations"]]
+    versions = [
+        installation["version"]
+        for installation in client.python_settings()["installations"]
+        if re.fullmatch(r"\d+\.\d+\.\d+", installation["version"])
+    ]
     return max(versions, key=lambda version: tuple(map(int, version.split("."))))
 
 
@@ -170,7 +180,8 @@ def deploy(alias: str, directory: Path, entrypoint: str, python: str, caplog: py
     apply_common_args(args, server=require_connect(), key=require_api_key(), cacert=optional_ca_data())
     args.extend(["--entrypoint", entrypoint, "--override-python-version", python])
     args.extend(["--no-verify", "--exclude-renv", str(directory)])
-    result = CliRunner().invoke(cli, args)
+    with caplog.at_level("INFO"):
+        result = CliRunner().invoke(cli, args)
     assert result.exit_code == 0, result.output
 
     url = re.search(r"Direct content URL: (\S+)", caplog.text)
@@ -178,7 +189,7 @@ def deploy(alias: str, directory: Path, entrypoint: str, python: str, caplog: py
     return url[1].rstrip("/")
 
 
-def request(url: str, data: bytes | None = None) -> tuple[int, str]:
+def fetch(url: str, data: bytes | None = None) -> tuple[int, str]:
     headers = {"Authorization": f"Key {require_api_key()}", "Content-Type": "application/json"}
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=180) as response:
@@ -189,13 +200,13 @@ def request(url: str, data: bytes | None = None) -> tuple[int, str]:
 
 def output(url: str, mode: Mode) -> str | None:
     """What the deployed app answers with, or None when Connect could not start it."""
-    status, body = request(f"{url}/")
+    status, body = fetch(f"{url}/")
     if status >= 500:
         return None
     assert status == 200, body
 
     if mode.session_path:
-        status, body = request(f"{url}/{mode.session_path}", b"{}")
+        status, body = fetch(f"{url}/{mode.session_path}", b"{}")
         assert status == 200, body
         if json.loads(body)["status"] == "error":
             return None
@@ -220,4 +231,5 @@ def test_connect_runs_the_entrypoint(
     if expected is None:
         assert answer is None
     else:
-        assert answer is not None and expected in answer
+        assert answer is not None
+        assert [marker for marker in MARKERS if re.search(rf"{marker}(?!-)", answer)] == [expected]
