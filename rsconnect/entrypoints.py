@@ -40,7 +40,7 @@ class Resolved(NamedTuple):
     """The directory the content is bundled from."""
 
     entrypoint: str
-    """What the content type runs: a `module` or `module:object` reference for Python apps, a file
+    """What the content type runs: the reference or file Connect is given for Python apps, a file
     relative to `directory` for Node.js, and a path for documents and landing pages. A Quarto project
     is run as a whole, so its entrypoint is its directory."""
 
@@ -145,8 +145,12 @@ def _in_directory(find: Callable[[str, str | None], str]) -> _Resolver:
     return resolver
 
 
-# Python apps: the entrypoint is a `module` or `module:object` reference. Given only a module,
-# Connect tries the objects `app`, `application`, `create_app`, and `make_app` in it.
+# Python apps: the entrypoint goes to Connect as given, and Connect reads it differently by app mode.
+# API, FastAPI, Dash, Gradio, and Shiny import it as a `module` or `module:object` reference; given
+# only a module, Connect tries the objects `app`, `application`, and `demo`, then the factories
+# `create_app` and `make_app`. Streamlit, Bokeh, and Panel run it as a file relative to the directory,
+# adding `.py` when it is missing, so `module:object` and dotted modules do not work for them.
+# The default is a bare module name because that is the one form every mode accepts.
 
 _DEFAULT_MODULES = ("app", "application", "main", "api")
 _APP_MODULE = re.compile(r"app[-_].+|.+[-_]app")
