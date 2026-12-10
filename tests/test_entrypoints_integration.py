@@ -106,16 +106,18 @@ IMPORT_MODES = {
     "gradio": Mode(GRADIO, "gradio\n"),
 }
 
-# Connect runs the entrypoint as a file for these modes.
+# Connect runs the entrypoint as a file for these modes. The minimum versions are the first Connect
+# releases that run the current frameworks: Streamlit 1.57 and Bokeh 3.10, which Panel installs too.
 FILE_MODES = {
     "streamlit": Mode(
         STREAMLIT,
         "streamlit\n",
+        min_version="2026.04.1",
         files={".streamlit/config.toml": STREAMLIT_CONFIG},
         session_path="_stcore/agent/interact",
     ),
-    "bokeh": Mode(BOKEH, "bokeh\n"),
-    "panel": Mode(PANEL, "panel\n", min_version="2025.10.0"),
+    "bokeh": Mode(BOKEH, "bokeh\n", min_version="2026.09.0"),
+    "panel": Mode(PANEL, "panel\n", min_version="2026.09.0"),
 }
 
 MODES = {**IMPORT_MODES, **FILE_MODES}
