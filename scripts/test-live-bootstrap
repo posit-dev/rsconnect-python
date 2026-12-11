@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Older Connect releases allow bootstrap only before the first user exists.
+license_file=$(mktemp)
+container=''
+cleanup() {
+    rm -f "$license_file"
+    if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
+}
+trap cleanup EXIT
+printf '%s\n' "${CONNECT_TEST_LICENSE:?Connect test license required}" > "$license_file"
+unset CONNECT_TEST_LICENSE CONNECT_API_KEY
+export CONNECT_BOOTSTRAP_SECRETKEY
+CONNECT_BOOTSTRAP_SECRETKEY=$(openssl rand -base64 32)
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then echo "::add-mask::$CONNECT_BOOTSTRAP_SECRETKEY"; fi
+container=$(docker run --detach --privileged --publish 127.0.0.1::3939 \
+    --mount "type=bind,source=$license_file,target=/var/lib/rstudio-connect/rstudio-connect.lic,readonly" \
+    --env CONNECT_BOOTSTRAP_ENABLED=true --env CONNECT_BOOTSTRAP_SECRETKEY "${CONNECT_TEST_IMAGE:?}")
+export CONNECT_SERVER
+CONNECT_SERVER="http://$(docker port "$container" 3939/tcp)"
+curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-all-errors --retry-max-time 120 \
+    --max-time 5 --output /dev/null "$CONNECT_SERVER/__api__/server_settings"
+
+export CONNECT_API_KEY
+CONNECT_API_KEY=$(uv run --no-sync rsconnect bootstrap --server "$CONNECT_SERVER" --raw)
+unset CONNECT_BOOTSTRAP_SECRETKEY
+[[ -n "$CONNECT_API_KEY" ]]
+if [[ ${GITHUB_ACTIONS:-} == true ]]; then echo "::add-mask::$CONNECT_API_KEY"; fi
+users="$CONNECT_SERVER/__api__/v1/users"
+anonymous_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$users")
+case "$anonymous_status" in
+    401|403) ;;
+    *) echo "Expected anonymous user listing to be denied, got HTTP $anonymous_status" >&2; exit 1 ;;
+esac
+status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+    --header "Authorization: Key $CONNECT_API_KEY" "$users")
+if [[ "$status" != 200 ]]; then
+    echo "Expected the bootstrap key to authorize user listing, got HTTP $status" >&2
+    exit 1
+fi
+uv run --no-sync --group test ./scripts/runtests

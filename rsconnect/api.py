@@ -68,7 +68,6 @@ from .metadata import (
 from .models import (
     AppMode,
     AppModes,
-    BootstrapOutputDTO,
     BuildOutputDTO,
     BundleMetadata,
     ContentItemV1,
@@ -586,17 +585,11 @@ class RSConnectClient(BearerTokenHTTPServer):
         response = self._server.handle_bad_response(response)
         return response
 
-    def bootstrap(self) -> BootstrapOutputDTO | HTTPResponse:
-        response = cast(BootstrapOutputDTO | HTTPResponse, self.post("v1/bootstrap"))
-        # Connect versions before 2024.05.0 only provide the experimental endpoint. The server version
-        # is not exposed to unauthenticated requests, so fall back based on the 404 instead.
-        if isinstance(response, HTTPResponse) and response.status == 404:
-            response = cast(BootstrapOutputDTO | HTTPResponse, self.post("v1/experimental/bootstrap"))
-        # TODO: The place where bootstrap() is called expects a JSON object if the response is successfule, and a
-        # HTTPResponse if it is not; then it handles the error. This is different from the other methods, and probably
-        # should be changed in the future. For this to work, we will _not_ call .handle_bad_response() here at present.
-        # response = self._server.handle_bad_response(response)
-        return response
+    def bootstrap(self) -> HTTPResponse:
+        # Bootstrap must inspect the HTTP status even when Connect returns JSON.
+        client = _StatusKeepingClient(self._server, cookies=self._cookies)
+        client._suppress_oauth_response_logging = True
+        return cast(HTTPResponse, client.post("v1/bootstrap"))
 
     def server_settings(self) -> ServerSettings:
         response = cast(ServerSettings | HTTPResponse, self.get("server_settings"))
@@ -1206,6 +1199,18 @@ class RSConnectClient(BearerTokenHTTPServer):
         """Pipe any new output through the log_callback."""
         for line in task["output"]:
             log_callback(line)
+
+
+class _StatusKeepingClient(RSConnectClient):
+    """
+    Keep the HTTP status for bootstrap, which accepts only a 200 response.
+
+    RSConnectClient normally returns the parsed JSON for any successful response,
+    so callers can use it directly. That discards the status needed by bootstrap.
+    """
+
+    def _tweak_response(self, response: HTTPResponse) -> JsonData | HTTPResponse:
+        return response
 
 
 class ServerDetailsPython(TypedDict):

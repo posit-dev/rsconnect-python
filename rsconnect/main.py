@@ -990,8 +990,11 @@ def _connect_cloud_login(
 
 
 @cli.command(
-    short_help="Create an initial admin user to bootstrap a Connect instance.",
-    help="Creates an initial admin user to bootstrap a Connect instance. Returns the provisioned API key.",
+    short_help="Request an API key to provision a Connect instance.",
+    help=(
+        "Requests a bootstrap API key for provisioning a Connect instance. "
+        "A key belonging to a service principal cannot own or deploy content."
+    ),
     no_args_is_help=True,
 )
 @click.option(
@@ -1041,7 +1044,6 @@ def bootstrap(
     token_generator = TokenGenerator(secret_key)
 
     bootstrap_token = token_generator.bootstrap()
-    logger.debug("Generated JWT:\n" + bootstrap_token)
 
     logger.debug("Insecure: " + str(insecure))
 

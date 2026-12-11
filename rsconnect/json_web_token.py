@@ -7,15 +7,16 @@ from __future__ import annotations
 import base64
 import binascii
 import os
+import socket
+import ssl
 from datetime import datetime, timedelta, UTC
+from http.client import HTTPException
 from typing import Any
 
 import jwt
 
 from .exception import RSConnectException
 from .http_support import HTTPResponse, JsonData
-from .models import BootstrapOutputDTO
-from .cli_name import cli_command
 
 DEFAULT_ISSUER = "rsconnect-python"
 DEFAULT_AUDIENCE = "rsconnect"
@@ -24,6 +25,10 @@ BOOTSTRAP_SCOPE = "bootstrap"
 BOOTSTRAP_EXP = timedelta(minutes=15)
 
 SECRET_KEY_ENV = "CONNECT_BOOTSTRAP_SECRETKEY"
+
+_UNEXPECTED_BODY_MESSAGE = (
+    "Bootstrap failed. The server returned an unexpected response body (expected a JSON object with api_key)."
+)
 
 
 def read_secret_key(keypath: str | None) -> bytes:
@@ -70,68 +75,77 @@ def validate_hs256_secret_key(key: bytes):
         raise RSConnectException("Secret key expected to be at least 32 bytes in length")
 
 
-def parse_client_response(response: BootstrapOutputDTO | HTTPResponse) -> tuple[int, BootstrapOutputDTO | JsonData]:
+def parse_client_response(response: HTTPResponse) -> tuple[int, JsonData]:
     """
-    Helper to handle the response type from RSConnectClient, because
-    it can have different types depending on the response
-    """
+    Returns the status and the parsed JSON body of a response from the bootstrap endpoint.
 
-    if isinstance(response, dict):
-        return 200, response
-    elif isinstance(response, HTTPResponse):
-        # fail fast if a non-http exception occurred
-        if hasattr(response, "exception") and response.exception is not None:
-            raise RSConnectException(str(response.exception))
-
-        status = response.status if response.status is not None else 500
-
-        json_data: JsonData = {}
-        if hasattr(response, "json_data"):
-            json_data = response.json_data
-
-        return status, json_data
-
-    raise RSConnectException("Unrecognized response type: " + str(type(response)))
-
-
-def produce_bootstrap_output(status: int, json_data: BootstrapOutputDTO | JsonData) -> dict[str, int | str]:
-    """
-    Produces the expected programmatic output format from a request to the initial_admin endpoint
+    Raises RSConnectException when the request did not reach the server.
     """
 
-    # Parse the returned API key if one is provided
-    api_key = ""
-    if isinstance(json_data, dict) and "api_key" in json_data:
-        api_key = json_data["api_key"]
-        if not isinstance(api_key, str):
-            raise RSConnectException("Connect returned a non-string value for api_key.")
+    # Both the URL and transport error can contain credentials, so use fixed messages.
+    if response.exception is not None:
+        raise RSConnectException(_bootstrap_transport_message(response.exception))
 
-    # Catch unexpected response states and error early
-    if status == 200 and api_key == "":
+    status = response.status if response.status is not None else 500
+    return status, response.json_data
+
+
+def _bootstrap_transport_message(exception: Exception) -> str:
+    if isinstance(exception, ssl.SSLCertVerificationError):
+        return "TLS certificate verification failed. Check the server certificate and trust settings."
+    if isinstance(exception, ssl.SSLError):
+        return "The TLS connection failed. Check the server TLS configuration."
+    if isinstance(exception, TimeoutError):
+        return "The connection to the bootstrap server timed out. Check the server address and network connection."
+    if isinstance(exception, (socket.gaierror, socket.herror)):
+        return "Unable to resolve the bootstrap server hostname. Check the server address and DNS configuration."
+    if isinstance(exception, ConnectionRefusedError):
+        return "The bootstrap server refused the connection. Check the server address and that Connect is running."
+    if isinstance(exception, HTTPException):
+        return "Unable to complete the bootstrap HTTP request. Check the server address and Connect configuration."
+    return "Unable to connect to the bootstrap server. Check the server address and network connection."
+
+
+def produce_bootstrap_output(status: int, json_data: JsonData) -> dict[str, int | str]:
+    """
+    Returns the output of a successful request to the bootstrap endpoint.
+
+    Raises RSConnectException for any response other than HTTP 200 with an API key, so the
+    CLI exits with status 1. The error message never includes the API key or the JWT.
+    """
+
+    if status != 200:
+        raise RSConnectException(_bootstrap_failure_message(status))
+
+    if not isinstance(json_data, dict):
+        raise RSConnectException(_UNEXPECTED_BODY_MESSAGE)
+
+    api_key = json_data.get("api_key", "")
+    if not isinstance(api_key, str):
+        raise RSConnectException("Connect returned a non-string value for api_key.")
+
+    if api_key == "":
         raise RSConnectException("Connect returned a successful HTTP response but no API key.")
 
-    if status != 200 and api_key != "":
-        raise RSConnectException("Connect returned a non-successful HTTP response and an API key. ")
+    # "status" and "message" stay in the output for compatibility with existing scripts.
+    return {"status": 200, "api_key": api_key, "message": "Success."}
 
-    output = {"status": status, "api_key": api_key}
 
-    # Create a helpful error message
-    message = "Unexpected response status."
-    if status == 200:
-        message = "Success."
-    elif status == 401:
-        message = "JWT authorization failed."
+def _bootstrap_failure_message(status: int) -> str:
+    """
+    Returns the error message for a non-200 response from the bootstrap endpoint.
+    """
+
+    if status == 401:
+        detail = "JWT authorization failed."
     elif status == 403:
-        message = "Unable to provision initial admin. Please check status of Connect database."
+        detail = "Unable to provision initial admin. Please check status of Connect database."
     elif status == 404:
-        message = (
-            "Unable to find provisioning endpoint. Please check your '%s --server' "
-            "parameter and your Connect configuration." % cli_command("server bootstrap")
-        )
+        detail = "Bootstrap endpoint not found. Check the server address and Connect configuration."
+    else:
+        detail = "Unexpected response status."
 
-    output["message"] = message
-
-    return output
+    return f"Bootstrap failed with HTTP {status}. {detail}"
 
 
 class JWTEncoder:
