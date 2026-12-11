@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+from collections.abc import Iterator
 from typing import Any
 from unittest import mock
 
@@ -19,6 +20,18 @@ from .utils import apply_common_args
 
 CONNECT_SERVER = "http://localhost:3939"
 API_KEY = "testapikey123"
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path: Any) -> Iterator[ServerStore]:
+    """An empty server store in a temporary directory, so no test reads the user's saved servers."""
+    server_store = ServerStore(str(tmp_path / "config"))
+    with (
+        mock.patch("rsconnect.main.server_store", server_store),
+        mock.patch("rsconnect.api.ServerStore", return_value=server_store),
+        mock.patch("rsconnect.metadata.ServerStore", return_value=server_store),
+    ):
+        yield server_store
 
 
 def _runner() -> CliRunner:
@@ -67,16 +80,14 @@ class TestFlag:
 
 class TestList:
     @pytest.mark.parametrize("command", [["list"], ["server", "list"]])
-    def test_json(self, tmp_path: Any, command: list[str]):
-        store = ServerStore(str(tmp_path))
+    def test_json(self, store: ServerStore, command: list[str]):
         store.set("a-key", "https://a.example.com", api_key="SECRET-KEY", insecure=True, set_as_default=True)
         store.set("b-oauth", "https://b.example.com", oauth_client_id="cid", oauth_access_token="SECRET-AT")
         store.set("c-cloud", "https://api.connect.posit.cloud", connect_cloud_account_name="acct")
         store.set("d-shiny", "https://api.shinyapps.io", account_name="me", token="tok", secret="SECRET-S")
         store.set("e-snow", "https://snow.example.com", snowflake_connection_name="conn")
 
-        with mock.patch("rsconnect.main.server_store", store):
-            result = _invoke([*command, "--json"])
+        result = _invoke([*command, "--json"])
 
         assert result.exit_code == 0, result.stderr
         assert "SECRET" not in result.stdout
@@ -126,9 +137,16 @@ class TestList:
             },
         ]
 
-    def test_json_empty(self, tmp_path: Any):
-        with mock.patch("rsconnect.main.server_store", ServerStore(str(tmp_path))):
-            result = _invoke(["list", "--format", "json"])
+    def test_json_unrecognized_entry(self, store: ServerStore):
+        store._set("odd", {"name": "odd", "url": "https://odd.example.com"})  # pyright: ignore[reportPrivateUsage]
+
+        result = _invoke(["list", "--json"])
+
+        assert result.exit_code == 0, result.stderr
+        assert json.loads(result.stdout)[0]["kind"] == "unknown"
+
+    def test_json_empty(self):
+        result = _invoke(["list", "--format", "json"])
         assert result.exit_code == 0, result.stderr
         assert json.loads(result.stdout) == []
 
@@ -161,6 +179,7 @@ class TestInfo:
                 "entry_point": None,
                 "primary_document": None,
                 "app_mode": "python-api",
+                "metadata_path": AppStore(str(app)).get_path(),
             }
         ]
 
@@ -189,19 +208,32 @@ class TestDetails:
             "python_api_enabled": True,
         }
 
-    @httpretty.activate(verbose=True, allow_net_connect=False)
-    def test_json_without_credentials(self):
-        _register_server()
-
+    def test_json_without_credentials_is_an_error(self):
         result = _invoke(["details", "-s", CONNECT_SERVER, "--json"])
+        assert result.exit_code == 1
+        assert result.stdout == ""
+        assert "Error:" in result.stderr
+
+    @httpretty.activate(verbose=True, allow_net_connect=False)
+    def test_json_with_oauth_login(self, store: ServerStore):
+        store.set("myserver", CONNECT_SERVER, oauth_client_id="cid", oauth_access_token="stored-at")
+        _register_server()
+        _register(
+            "v1/server_settings/python",
+            body=json.dumps({"api_enabled": False, "installations": [{"version": "3.12.1"}]}),
+        )
+
+        with mock.patch("rsconnect.oauth.keyring_get_tokens", return_value=(None, None)):
+            result = _invoke(["details", "-n", "myserver", "--json"])
 
         assert result.exit_code == 0, result.stderr
         assert json.loads(result.stdout) == {
             "url": CONNECT_SERVER,
-            "connect_version": None,
-            "python_versions": None,
-            "python_api_enabled": None,
+            "connect_version": "2023.11.0-dev+103-g11242ee129",
+            "python_versions": ["3.12.1"],
+            "python_api_enabled": False,
         }
+        assert httpretty.last_request().headers["Authorization"] == "Bearer stored-at"
 
     def test_json_error_goes_to_stderr(self):
         result = _invoke(["details", "-n", "no-such-server", "--json"])
@@ -228,3 +260,4 @@ class TestConnectLists:
         assert result.exit_code == 0, result.stderr
         expected = json.loads(open("tests/testdata/connect-responses/%s" % fixture).read())
         assert json.loads(result.stdout) == expected
+        assert result.stdout.endswith("}\n]\n") or result.stdout == "[]\n"

@@ -931,7 +931,7 @@ def cli(future: bool):
 @cli.command(
     help=(
         "Show the version of the rsconnect-python package.\n\n"
-        'Output: the bare version, or with --format json an object with the key "version".'
+        'With --format json, print an object with the key "version".'
     )
 )
 @output_format_option("Print the bare version, or a JSON object.")
@@ -1306,7 +1306,9 @@ def _server_kind(server: ServerDataDict) -> str:
         return "api_key"
     if server.get("oauth_client_id"):
         return "oauth"
-    return "shinyapps"
+    if server.get("account_name") or server.get("token"):
+        return "shinyapps"
+    return "unknown"
 
 
 def _server_summary(server: ServerDataDict) -> dict[str, object]:
@@ -1335,7 +1337,8 @@ def _server_summary(server: ServerDataDict) -> dict[str, object]:
     help=(
         "Show the stored information about each known server nickname.\n\n"
         "With --format json, print an array with one object per server, with the keys name, url, kind "
-        '("api_key", "oauth", "connect_cloud", "shinyapps", or "snowflake"), default, insecure, and ca_cert '
+        '("api_key", "oauth", "connect_cloud", "shinyapps", "snowflake", or "unknown" for an entry that '
+        "matches none of them), default, insecure, and ca_cert "
         "(whether a CA certificate is saved), plus account for Posit Connect Cloud and shinyapps.io servers, "
         "and snowflake_connection_name for Snowflake servers. Secrets are never printed."
     ),
@@ -1403,9 +1406,8 @@ def list_servers(verbose: int, output_format: str):
         "Use this command to verify that a URL refers to a Posit Connect server, optionally, that an "
         "API key is valid for authentication for that server.  It may also be used to verify that the "
         "information stored as a nickname is still valid.\n\n"
-        "With --format json, print an object with the keys url, connect_version, python_versions, and "
-        "python_api_enabled. Without credentials, only url is known and the other keys are null; "
-        "connect_version is also null when the server hides its version."
+        "With --format json, print an object with the keys url, connect_version (null when the server "
+        "hides its version), python_versions, and python_api_enabled."
     ),
     no_args_is_help=True,
 )
@@ -1435,25 +1437,18 @@ def details(
         raise requires_connect_server()
 
     if output_format == "json":
+        with cli_feedback(""):
+            server_details = ce.server_details()
         result: dict[str, object] = {
             "url": ce.remote_server.url,
-            "connect_version": None,
-            "python_versions": None,
-            "python_api_enabled": None,
+            "connect_version": server_details["connect"] or None,
+            "python_versions": server_details["python"]["versions"],
+            "python_api_enabled": server_details["python"]["api_enabled"],
         }
-        if ce.remote_server.api_key or ce.remote_server.snowflake_connection_name:
-            with cli_feedback(""):
-                server_details = ce.server_details()
-            result["connect_version"] = server_details["connect"] or None
-            result["python_versions"] = server_details["python"]["versions"]
-            result["python_api_enabled"] = server_details["python"]["api_enabled"]
         click.echo(json.dumps(result, indent=2))
         return
 
     click.echo("    Posit Connect URL: %s" % ce.remote_server.url)
-
-    if not (ce.remote_server.api_key or ce.remote_server.snowflake_connection_name):
-        return
 
     with cli_feedback("Gathering details"):
         server_details = ce.server_details()
@@ -2079,6 +2074,19 @@ def _get_names_to_check(file_or_directory: str) -> list[str]:
     return result
 
 
+def _load_deployments(file_or_directory: str) -> tuple[str | None, list[AppMetadata]]:
+    """Find the saved deployments for a file or directory, returning the record's path and its entries.
+
+    The path is None when no deployment is saved.
+    """
+    for file_name in _get_names_to_check(file_or_directory):
+        app_store = AppStore(file_name)
+        deployments = app_store.get_all()
+        if deployments:
+            return abspath(app_store.get_path()), deployments
+    return None, []
+
+
 @cli.command(
     short_help="Show saved information about the specified deployment.",
     help=(
@@ -2086,7 +2094,8 @@ def _get_names_to_check(file_or_directory: str) -> list[str]:
         "information about it"
         "s deployments are saved on a per-server basis.\n\n"
         "With --format json, print an array with one object per deployment, with the keys server_url, "
-        "app_url, app_id, app_guid, title, filename, entry_point, primary_document, and app_mode. "
+        "app_url, app_id, app_guid, title, filename, entry_point, primary_document, app_mode, and "
+        "metadata_path (the file the deployment record was read from). "
         "The array is empty when no deployment is saved."
     ),
     no_args_is_help=True,
@@ -2097,11 +2106,7 @@ def info(file: str, output_format: str):
     if output_format == "json":
         _set_json_verbosity(0)
         with cli_feedback("", stderr=True):
-            deployments: list[AppMetadata] = []
-            for file_name in _get_names_to_check(file):
-                deployments = AppStore(file_name).get_all()
-                if deployments:
-                    break
+            metadata_path, deployments = _load_deployments(file)
             result: list[dict[str, object]] = []
             for deployment in deployments:
                 file_name = deployment.get("filename")
@@ -2117,23 +2122,17 @@ def info(file: str, output_format: str):
                         "entry_point": entry_point,
                         "primary_document": primary_document,
                         "app_mode": deployment.get("app_mode"),
+                        "metadata_path": metadata_path,
                     }
                 )
             click.echo(json.dumps(result, indent=2))
         return
 
     with cli_feedback(""):
-        deployments = []
-        app_store: AppStore | None = None
-        for file_name in _get_names_to_check(file):
-            app_store = AppStore(file_name)
-            deployments = app_store.get_all()
+        metadata_path, deployments = _load_deployments(file)
 
-            if len(deployments) > 0:
-                break
-
-        if len(deployments) > 0 and app_store is not None:
-            click.echo("Loaded deployment information from %s" % abspath(app_store.get_path()))
+        if metadata_path is not None:
+            click.echo("Loaded deployment information from %s" % metadata_path)
 
             for deployment in deployments:
                 # If this deployment was via a manifest, this will get us extra stuff about that.
@@ -6463,7 +6462,7 @@ def environment_list(
             raise requires_connect_server()
         result = list_environments(ce.remote_server)
         if output_format == "json":
-            json.dump(result, sys.stdout, indent=2)
+            click.echo(json.dumps(result, indent=2))
         elif not result:
             click.echo("No environments found.")
         else:
@@ -6804,7 +6803,7 @@ def integration_list(
             raise requires_connect_server()
         result = list_oauth_integrations(ce.remote_server)
         if output_format == "json":
-            json.dump(result, sys.stdout, indent=2)
+            click.echo(json.dumps(result, indent=2))
         elif not result:
             click.echo("No integrations found.")
         else:
@@ -7051,7 +7050,7 @@ def integration_templates_list(
             raise requires_connect_server()
         result = list_oauth_templates(ce.remote_server)
         if output_format == "json":
-            json.dump(result, sys.stdout, indent=2)
+            click.echo(json.dumps(result, indent=2))
         elif not result:
             click.echo("No templates found.")
         else:
