@@ -3192,6 +3192,7 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">#</a></h3>
 <ul>
 <li>Help text and messages name commands the way the CLI was invoked, so when another CLI mounts these commands (e.g. <code>posit connect</code>), they say <code>posit connect server add</code> rather than <code>rsconnect add</code>. They name the server-management commands under <code>server</code> (<code>server add</code>, <code>server remove</code>, <code>server bootstrap</code>) rather than their hidden top-level aliases. <a href="https://github.com/posit-dev/rsconnect-python/issues/1005">#1005</a></li>
+<li><code>details</code> (<code>server details</code>) shows the Connect version and installed Python versions for servers added with <code>login</code>, using the OAuth login, as it does for servers added with an API key.</li>
 </ul>
 <h2 id="1341-2026-11-19">[1.34.1] - 2026-11-19<a class="headerlink" href="#1341-2026-11-19" title="Permanent link">#</a></h2>
 <h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">#</a></h3>

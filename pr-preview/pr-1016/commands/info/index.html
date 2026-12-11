@@ -1130,7 +1130,7 @@
 
 <h1 id="info">info<a class="headerlink" href="#info" title="Permanent link">#</a></h1>
 <p>Display information about a deployment. For any given file, information about its deployments are saved on a per-server basis.</p>
-<p>With --format json, print an array with one object per deployment, with the keys server_url, app_url, app_id, app_guid, title, filename, entry_point, primary_document, and app_mode. The array is empty when no deployment is saved.</p>
+<p>With --format json, print an array with one object per deployment, with the keys server_url, app_url, app_id, app_guid, title, filename, entry_point, primary_document, app_mode, and metadata_path (the file the deployment record was read from). The array is empty when no deployment is saved.</p>
 <p><strong>Usage:</strong></p>
 <div class="highlight"><pre><span></span><code>info [OPTIONS] FILE
 </code></pre></div>

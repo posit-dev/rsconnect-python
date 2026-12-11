@@ -1130,7 +1130,7 @@
 
 <h1 id="rsconnect-server-details">rsconnect server details<a class="headerlink" href="#rsconnect-server-details" title="Permanent link">#</a></h1>
 <p>Show details about a Posit Connect server and installed Python information. Use this command to verify that a URL refers to a Posit Connect server, optionally, that an API key is valid for authentication for that server.  It may also be used to verify that the information stored as a nickname is still valid.</p>
-<p>With --format json, print an object with the keys url, connect_version, python_versions, and python_api_enabled. Without credentials, only url is known and the other keys are null; connect_version is also null when the server hides its version.</p>
+<p>With --format json, print an object with the keys url, connect_version (null when the server hides its version), python_versions, and python_api_enabled.</p>
 <p><strong>Usage:</strong></p>
 <div class="highlight"><pre><span></span><code>rsconnect server details [OPTIONS]
 </code></pre></div>
