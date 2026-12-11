@@ -5,8 +5,8 @@ set -euo pipefail
 license_file=$(mktemp)
 container=''
 cleanup() {
-    if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
     rm -f "$license_file"
+    if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
 }
 trap cleanup EXIT
 printf '%s\n' "${CONNECT_TEST_LICENSE:?Connect test license required}" > "$license_file"
@@ -19,7 +19,7 @@ container=$(docker run --detach --privileged --publish 127.0.0.1::3939 \
     --env CONNECT_BOOTSTRAP_ENABLED=true --env CONNECT_BOOTSTRAP_SECRETKEY "${CONNECT_TEST_IMAGE:?}")
 export CONNECT_SERVER
 CONNECT_SERVER="http://$(docker port "$container" 3939/tcp)"
-curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-connrefused \
+curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-all-errors --retry-max-time 120 \
     --max-time 5 --output /dev/null "$CONNECT_SERVER/__api__/server_settings"
 
 export CONNECT_API_KEY
