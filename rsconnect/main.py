@@ -123,7 +123,7 @@ from .json_web_token import (
     validate_hs256_secret_key,
 )
 from .log import VERBOSE, LogOutputFormat, logger, warn_user
-from .metadata import AppStore, ServerStore
+from .metadata import AppMetadata, AppStore, ServerDataDict, ServerStore
 from .models import (
     AppMode,
     AppModes,
@@ -258,6 +258,40 @@ def _set_json_verbosity(verbose: int) -> None:
     set_verbosity(0, quiet=True)
     if verbose:
         logger.setLevel(VERBOSE if verbose == 1 else logging.DEBUG)
+
+
+def output_format_option(help: str, short_flag: str | None = None) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """Add `--format [text|json]` and its `--json` alias, passed on as `output_format`.
+
+    Text is the default. In JSON mode a command prints JSON on stdout and sends
+    everything else, including errors, to stderr. `short_flag` (such as "-f") adds
+    a short alias for `--format`.
+    """
+    format_flags = ["--format", short_flag] if short_flag else ["--format"]
+
+    def decorate(func: Callable[..., T]) -> Callable[..., T]:
+        @click.option("--json", "json_flag", is_flag=True, help="Same as --format json.")
+        @click.option(
+            *format_flags,
+            "output_format",
+            type=click.Choice(["text", "json"]),
+            help=help + "  [default: text]",
+        )
+        @functools.wraps(func)
+        def wrapper(*args: Any, json_flag: bool, output_format: str | None, **kwargs: Any) -> T:
+            if json_flag:
+                if output_format not in (None, "json"):
+                    raise click.UsageError("--json cannot be used with --format %s." % output_format)
+                output_format = "json"
+                # The verbose input log reads each parameter's source, so credit --json to the command line.
+                click.get_current_context().set_parameter_source(
+                    "output_format", click.core.ParameterSource.COMMANDLINE
+                )
+            return func(*args, output_format=output_format or "text", **kwargs)
+
+        return wrapper
+
+    return decorate
 
 
 def preflight_exception_handler(func: Callable[P, T]) -> Callable[P, T]:
@@ -900,9 +934,18 @@ def cli(future: bool):
     future_enabled = future
 
 
-@cli.command(help="Show the version of the rsconnect-python package.")
-def version():
-    click.echo(VERSION)
+@cli.command(
+    help=(
+        "Show the version of the rsconnect-python package.\n\n"
+        'With --format json, print an object with the key "version".'
+    )
+)
+@output_format_option("Print the bare version, or a JSON object.")
+def version(output_format: str):
+    if output_format == "json":
+        click.echo(json.dumps({"version": VERSION}, indent=2))
+    else:
+        click.echo(VERSION)
 
 
 def _test_server_and_api(server: str, api_key: str, insecure: bool, ca_cert: str | None):
@@ -1259,13 +1302,65 @@ def add(
         click.echo('Server "%s" is now the default.' % name)
 
 
+def _server_kind(server: ServerDataDict) -> str:
+    """Name the kind of a saved server, checking keys in the order ServerStore.set writes them."""
+    if server.get("snowflake_connection_name"):
+        return "snowflake"
+    if server.get("connect_cloud_account_name"):
+        return "connect_cloud"
+    if server.get("api_key"):
+        return "api_key"
+    if server.get("oauth_client_id"):
+        return "oauth"
+    if server.get("account_name") or server.get("token"):
+        return "shinyapps"
+    return "unknown"
+
+
+def _server_summary(server: ServerDataDict) -> dict[str, object]:
+    """Describe a saved server for `list --format json`, leaving out every secret."""
+    kind = _server_kind(server)
+    summary: dict[str, object] = {
+        "name": server["name"],
+        "url": server["url"],
+        "kind": kind,
+        "default": bool(server.get("default")),
+        "insecure": bool(server.get("insecure")),
+        "ca_cert": bool(server.get("ca_cert")),
+    }
+    if kind == "connect_cloud":
+        summary["account"] = server.get("connect_cloud_account_name")
+        summary["account_id"] = server.get("connect_cloud_account_id")
+    elif kind == "shinyapps":
+        summary["account"] = server.get("account_name")
+    elif kind == "snowflake":
+        summary["snowflake_connection_name"] = server.get("snowflake_connection_name")
+    return summary
+
+
 @cli.command(
     "list",
     short_help="List the known Posit Connect servers.",
-    help="Show the stored information about each known server nickname.",
+    help=(
+        "Show the stored information about each known server nickname.\n\n"
+        "With --format json, print an array with one object per server, with the keys name, url, kind "
+        '("api_key", "oauth", "connect_cloud", "shinyapps", "snowflake", or "unknown" for an entry that '
+        "matches none of them), default, insecure, and ca_cert "
+        "(whether a CA certificate is saved), plus account (the account name) for Posit Connect Cloud and "
+        "shinyapps.io servers, account_id for Posit Connect Cloud servers (null when not yet known), "
+        "and snowflake_connection_name for Snowflake servers. Secrets are never printed."
+    ),
 )
 @click.option("--verbose", "-v", count=True, help="Enable verbose output. Use -vv for very verbose (debug) output.")
-def list_servers(verbose: int):
+@output_format_option("Print the servers as text, or as a JSON array.")
+def list_servers(verbose: int, output_format: str):
+    if output_format == "json":
+        _set_json_verbosity(verbose)
+        with cli_feedback("", stderr=True):
+            servers = server_store.get_all_servers()
+            click.echo(json.dumps([_server_summary(server) for server in servers], indent=2))
+        return
+
     set_verbosity(verbose)
     with cli_feedback(""):
         servers = server_store.get_all_servers()
@@ -1318,12 +1413,15 @@ def list_servers(verbose: int):
         "Show details about a Posit Connect server and installed Python information. "
         "Use this command to verify that a URL refers to a Posit Connect server, optionally, that an "
         "API key is valid for authentication for that server.  It may also be used to verify that the "
-        "information stored as a nickname is still valid."
+        "information stored as a nickname is still valid.\n\n"
+        "With --format json, print an object with the keys url, connect_version (null when the server "
+        "hides its version), python_versions, and python_api_enabled."
     ),
     no_args_is_help=True,
 )
 @server_args
 @spcs_args
+@output_format_option("Print the details as text, or as a JSON object.")
 @cli_exception_handler
 @click.pass_context
 def details(
@@ -1335,17 +1433,30 @@ def details(
     insecure: bool,
     cacert: str | None,
     verbose: int,
+    output_format: str,
 ):
-    set_verbosity(verbose)
+    if output_format == "json":
+        _set_json_verbosity(verbose)
+    else:
+        set_verbosity(verbose)
 
     ce = RSConnectExecutor(ctx, name, server, api_key, snowflake_connection_name, insecure, cacert).validate_server()
     if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
         raise requires_connect_server()
 
-    click.echo("    Posit Connect URL: %s" % ce.remote_server.url)
-
-    if not (ce.remote_server.api_key or ce.remote_server.snowflake_connection_name):
+    if output_format == "json":
+        with cli_feedback("", stderr=True):
+            server_details = ce.server_details()
+        result: dict[str, object] = {
+            "url": ce.remote_server.url,
+            "connect_version": server_details["connect"] or None,
+            "python_versions": server_details["python"]["versions"],
+            "python_api_enabled": server_details["python"]["api_enabled"],
+        }
+        click.echo(json.dumps(result, indent=2))
         return
+
+    click.echo("    Posit Connect URL: %s" % ce.remote_server.url)
 
     with cli_feedback("Gathering details"):
         server_details = ce.server_details()
@@ -1891,14 +2002,7 @@ TOKEN_EXIT_LOGIN_REQUIRED = 4
 @click.option("--name", "-n", help="The nickname of the Posit Connect server.")
 @click.option("--server", "-s", envvar="CONNECT_SERVER", help="The URL of the Posit Connect server.")
 @click.option("--refresh", is_flag=True, help="Get a new access token, after the server rejected the current one.")
-@click.option(
-    "--format",
-    "output_format",
-    type=click.Choice(["text", "json"]),
-    default="text",
-    show_default=True,
-    help="Print the bare token, or a JSON object.",
-)
+@output_format_option("Print the bare token, or a JSON object.")
 @click.pass_context
 def token(
     ctx: click.Context,
@@ -1956,7 +2060,7 @@ def token(
         fail(exc.message)
 
     if output_format == "json":
-        click.echo(json.dumps({"access_token": access_token, "token_type": "Bearer", "server": url}))
+        click.echo(json.dumps({"access_token": access_token, "token_type": "Bearer", "server": url}, indent=2))
     else:
         click.echo(access_token)
 
@@ -1978,29 +2082,70 @@ def _get_names_to_check(file_or_directory: str) -> list[str]:
     return result
 
 
+def _load_deployments(file_or_directory: str) -> tuple[str | None, list[AppMetadata]]:
+    """Find the saved deployments for a file or directory, returning the record's path and its entries.
+
+    The path is None when no deployment is saved.
+    """
+    for file_name in _get_names_to_check(file_or_directory):
+        app_store = AppStore(file_name)
+        deployments = app_store.get_all()
+        if deployments:
+            return abspath(app_store.get_path()), deployments
+    return None, []
+
+
 @cli.command(
     short_help="Show saved information about the specified deployment.",
     help=(
         "Display information about a deployment. For any given file, "
         "information about it"
-        "s deployments are saved on a per-server basis."
+        "s deployments are saved on a per-server basis.\n\n"
+        "With --format json, print an array with one object per deployment, with the keys server_url, "
+        "account (for Posit Connect Cloud, the account id, or the account name in older records; "
+        "null for other servers), app_url, app_id, app_guid, title, filename, entry_point, primary_document, "
+        "app_mode, and "
+        "metadata_path (the file the deployment record was read from). "
+        "The array is empty when no deployment is saved."
     ),
     no_args_is_help=True,
 )
 @click.argument("file", type=click.Path(exists=True, dir_okay=True, file_okay=True))
-def info(file: str):
+@output_format_option("Print the deployments as text, or as a JSON array.")
+def info(file: str, output_format: str):
+    if output_format == "json":
+        _set_json_verbosity(0)
+        with cli_feedback("", stderr=True):
+            metadata_path, deployments = _load_deployments(file)
+            result: list[dict[str, object]] = []
+            for deployment in deployments:
+                file_name = deployment.get("filename")
+                entry_point, primary_document = describe_manifest(file_name)
+                # Connect Cloud records are keyed "URL#account", since all accounts share one API URL.
+                server_url, _, account = (deployment.get("server_url") or "").partition("#")
+                result.append(
+                    {
+                        "server_url": server_url or None,
+                        "account": account or None,
+                        "app_url": deployment.get("app_url"),
+                        "app_id": deployment.get("app_id"),
+                        "app_guid": deployment.get("app_guid"),
+                        "title": deployment.get("title"),
+                        "filename": file_name,
+                        "entry_point": entry_point,
+                        "primary_document": primary_document,
+                        "app_mode": deployment.get("app_mode"),
+                        "metadata_path": metadata_path,
+                    }
+                )
+            click.echo(json.dumps(result, indent=2))
+        return
+
     with cli_feedback(""):
-        deployments = []
-        app_store: AppStore | None = None
-        for file_name in _get_names_to_check(file):
-            app_store = AppStore(file_name)
-            deployments = app_store.get_all()
+        metadata_path, deployments = _load_deployments(file)
 
-            if len(deployments) > 0:
-                break
-
-        if len(deployments) > 0 and app_store is not None:
-            click.echo("Loaded deployment information from %s" % abspath(app_store.get_path()))
+        if metadata_path is not None:
+            click.echo("Loaded deployment information from %s" % metadata_path)
 
             for deployment in deployments:
                 # If this deployment was via a manifest, this will get us extra stuff about that.
@@ -6020,13 +6165,7 @@ def get_build_history(
     metavar="TEXT",
     help="The task ID of the build.",
 )
-@click.option(
-    "--format",
-    "-f",
-    type=click.Choice(LogOutputFormat._all),
-    default=LogOutputFormat.DEFAULT,
-    help="The output format of the logs. Defaults to text.",
-)
+@output_format_option("The output format of the logs.", short_flag="-f")
 @click.pass_context
 def get_build_logs(
     ctx: click.Context,
@@ -6038,7 +6177,7 @@ def get_build_logs(
     cacert: str | None,
     guid: str,
     task_id: str | None,
-    format: LogOutputFormat.All,
+    output_format: LogOutputFormat.All,
     verbose: int,
 ):
     set_verbosity(verbose)
@@ -6056,7 +6195,7 @@ def get_build_logs(
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
             raise requires_connect_server()
-        for line in emit_build_log(ce.remote_server, guid, format, task_id):
+        for line in emit_build_log(ce.remote_server, guid, output_format, task_id):
             sys.stdout.write(line)
 
 
@@ -6088,13 +6227,7 @@ def get_build_logs(
     default=1,
     help="Defines the number of seconds between polls when polling for build output. Defaults to 1.",
 )
-@click.option(
-    "--format",
-    "-f",
-    type=click.Choice(LogOutputFormat._all),
-    default=LogOutputFormat.DEFAULT,
-    help="The output format of the logs. Defaults to text.",
-)
+@output_format_option("The output format of the logs.", short_flag="-f")
 @click.option(
     "--debug",
     is_flag=True,
@@ -6121,14 +6254,14 @@ def start_content_build(
     retry: bool,
     all: bool,
     poll_wait: int,
-    format: LogOutputFormat.All,
+    output_format: LogOutputFormat.All,
     debug: bool,
     force: bool,
     verbose: int,
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
-    logger.set_log_output_format(format)
+    logger.set_log_output_format(output_format)
     with cli_feedback("", stderr=True):
         ce = RSConnectExecutor(
             ctx=ctx,
@@ -6296,6 +6429,7 @@ def environment():
 @environment.command(name="list", short_help="List execution environments.")
 @server_args
 @spcs_args
+@output_format_option("Print the environments as text, or as a JSON array of the objects Connect returns.")
 @cli_exception_handler
 @click.pass_context
 def environment_list(
@@ -6307,8 +6441,12 @@ def environment_list(
     insecure: bool,
     cacert: str | None,
     verbose: int,
+    output_format: str,
 ):
-    set_verbosity(verbose)
+    if output_format == "json":
+        _set_json_verbosity(verbose)
+    else:
+        set_verbosity(verbose)
     output_params(ctx, locals().items())
     with cli_feedback("", stderr=True):
         ce = RSConnectExecutor(
@@ -6324,7 +6462,9 @@ def environment_list(
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
             raise requires_connect_server()
         result = list_environments(ce.remote_server)
-        if not result:
+        if output_format == "json":
+            click.echo(json.dumps(result, indent=2))
+        elif not result:
             click.echo("No environments found.")
         else:
             for env in result:
@@ -6630,6 +6770,7 @@ def integration():
 @integration.command(name="list", short_help="List OAuth integrations.")
 @server_args
 @spcs_args
+@output_format_option("Print the integrations as text, or as a JSON array of the objects Connect returns.")
 @cli_exception_handler
 @click.pass_context
 def integration_list(
@@ -6641,8 +6782,12 @@ def integration_list(
     insecure: bool,
     cacert: str | None,
     verbose: int,
+    output_format: str,
 ):
-    set_verbosity(verbose)
+    if output_format == "json":
+        _set_json_verbosity(verbose)
+    else:
+        set_verbosity(verbose)
     output_params(ctx, locals().items())
     with cli_feedback("", stderr=True):
         ce = RSConnectExecutor(
@@ -6658,7 +6803,9 @@ def integration_list(
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
             raise requires_connect_server()
         result = list_oauth_integrations(ce.remote_server)
-        if not result:
+        if output_format == "json":
+            click.echo(json.dumps(result, indent=2))
+        elif not result:
             click.echo("No integrations found.")
         else:
             for item in result:
@@ -6870,6 +7017,7 @@ def integration_templates():
 @integration_templates.command(name="list", short_help="List available OAuth templates.")
 @server_args
 @spcs_args
+@output_format_option("Print the templates as text, or as a JSON array of the objects Connect returns.")
 @cli_exception_handler
 @click.pass_context
 def integration_templates_list(
@@ -6881,8 +7029,12 @@ def integration_templates_list(
     insecure: bool,
     cacert: str | None,
     verbose: int,
+    output_format: str,
 ):
-    set_verbosity(verbose)
+    if output_format == "json":
+        _set_json_verbosity(verbose)
+    else:
+        set_verbosity(verbose)
     output_params(ctx, locals().items())
     with cli_feedback("", stderr=True):
         ce = RSConnectExecutor(
@@ -6898,7 +7050,9 @@ def integration_templates_list(
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
             raise requires_connect_server()
         result = list_oauth_templates(ce.remote_server)
-        if not result:
+        if output_format == "json":
+            click.echo(json.dumps(result, indent=2))
+        elif not result:
             click.echo("No templates found.")
         else:
             for t in result:
