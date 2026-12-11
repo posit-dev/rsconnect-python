@@ -71,6 +71,10 @@ class TestFlag:
         assert result.exit_code == 0, result.stderr
         assert result.stdout == VERSION + "\n"
 
+    def test_verbose_log_credits_json_flag_to_command_line(self, caplog: pytest.LogCaptureFixture):
+        _invoke(["environment", "list", "--json", "-v", "-s", "http://127.0.0.1:9", "-k", "key"])
+        assert "output_format:    json (from COMMANDLINE)" in caplog.text
+
     def test_json_conflicts_with_format_text(self):
         result = _invoke(["version", "--format", "text", "--json"])
         assert result.exit_code == 2
@@ -83,7 +87,12 @@ class TestList:
     def test_json(self, store: ServerStore, command: list[str]):
         store.set("a-key", "https://a.example.com", api_key="SECRET-KEY", insecure=True, set_as_default=True)
         store.set("b-oauth", "https://b.example.com", oauth_client_id="cid", oauth_access_token="SECRET-AT")
-        store.set("c-cloud", "https://api.connect.posit.cloud", connect_cloud_account_name="acct")
+        store.set(
+            "c-cloud",
+            "https://api.connect.posit.cloud",
+            connect_cloud_account_name="acct",
+            connect_cloud_account_id="acct-id",
+        )
         store.set("d-shiny", "https://api.shinyapps.io", account_name="me", token="tok", secret="SECRET-S")
         store.set("e-snow", "https://snow.example.com", snowflake_connection_name="conn")
 
@@ -116,6 +125,7 @@ class TestList:
                 "insecure": False,
                 "ca_cert": False,
                 "account": "acct",
+                "account_id": "acct-id",
             },
             {
                 "name": "d-shiny",
@@ -171,6 +181,7 @@ class TestInfo:
         assert json.loads(result.stdout) == [
             {
                 "server_url": "https://connect.example.com",
+                "account": None,
                 "app_url": "https://connect.example.com/content/abc/",
                 "app_id": "42",
                 "app_guid": "abc",
@@ -182,6 +193,26 @@ class TestInfo:
                 "metadata_path": AppStore(str(app)).get_path(),
             }
         ]
+
+    def test_json_connect_cloud(self, tmp_path: Any):
+        app = tmp_path / "app.py"
+        app.write_text("")
+        AppStore(str(app)).set(
+            "https://api.connect.posit.cloud#acct-id",
+            str(app),
+            "https://connect.posit.cloud/acct/content/42",
+            "42",
+            None,
+            "Hi",
+            "python-api",
+        )
+
+        result = _invoke(["info", str(app), "--json"])
+
+        assert result.exit_code == 0, result.stderr
+        [deployment] = json.loads(result.stdout)
+        assert deployment["server_url"] == "https://api.connect.posit.cloud"
+        assert deployment["account"] == "acct-id"
 
     def test_json_without_deployments(self, tmp_path: Any):
         result = _invoke(["info", str(tmp_path), "--json"])

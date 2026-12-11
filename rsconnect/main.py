@@ -281,6 +281,10 @@ def output_format_option(help: str) -> Callable[[Callable[..., T]], Callable[...
                 if output_format not in (None, "json"):
                     raise click.UsageError("--json cannot be used with --format %s." % output_format)
                 output_format = "json"
+                # The verbose input log reads each parameter's source, so credit --json to the command line.
+                click.get_current_context().set_parameter_source(
+                    "output_format", click.core.ParameterSource.COMMANDLINE
+                )
             return func(*args, output_format=output_format or "text", **kwargs)
 
         return wrapper
@@ -1324,6 +1328,7 @@ def _server_summary(server: ServerDataDict) -> dict[str, object]:
     }
     if kind == "connect_cloud":
         summary["account"] = server.get("connect_cloud_account_name")
+        summary["account_id"] = server.get("connect_cloud_account_id")
     elif kind == "shinyapps":
         summary["account"] = server.get("account_name")
     elif kind == "snowflake":
@@ -1339,7 +1344,8 @@ def _server_summary(server: ServerDataDict) -> dict[str, object]:
         "With --format json, print an array with one object per server, with the keys name, url, kind "
         '("api_key", "oauth", "connect_cloud", "shinyapps", "snowflake", or "unknown" for an entry that '
         "matches none of them), default, insecure, and ca_cert "
-        "(whether a CA certificate is saved), plus account for Posit Connect Cloud and shinyapps.io servers, "
+        "(whether a CA certificate is saved), plus account (the account name) for Posit Connect Cloud and "
+        "shinyapps.io servers, account_id for Posit Connect Cloud servers (null when not yet known), "
         "and snowflake_connection_name for Snowflake servers. Secrets are never printed."
     ),
 )
@@ -1437,7 +1443,7 @@ def details(
         raise requires_connect_server()
 
     if output_format == "json":
-        with cli_feedback(""):
+        with cli_feedback("", stderr=True):
             server_details = ce.server_details()
         result: dict[str, object] = {
             "url": ce.remote_server.url,
@@ -2094,7 +2100,9 @@ def _load_deployments(file_or_directory: str) -> tuple[str | None, list[AppMetad
         "information about it"
         "s deployments are saved on a per-server basis.\n\n"
         "With --format json, print an array with one object per deployment, with the keys server_url, "
-        "app_url, app_id, app_guid, title, filename, entry_point, primary_document, app_mode, and "
+        "account (for Posit Connect Cloud, the account id, or the account name in older records; "
+        "null for other servers), app_url, app_id, app_guid, title, filename, entry_point, primary_document, "
+        "app_mode, and "
         "metadata_path (the file the deployment record was read from). "
         "The array is empty when no deployment is saved."
     ),
@@ -2111,9 +2119,12 @@ def info(file: str, output_format: str):
             for deployment in deployments:
                 file_name = deployment.get("filename")
                 entry_point, primary_document = describe_manifest(file_name)
+                # Connect Cloud records are keyed "URL#account", since all accounts share one API URL.
+                server_url, _, account = deployment.get("server_url").partition("#")
                 result.append(
                     {
-                        "server_url": deployment.get("server_url"),
+                        "server_url": server_url,
+                        "account": account or None,
                         "app_url": deployment.get("app_url"),
                         "app_id": deployment.get("app_id"),
                         "app_guid": deployment.get("app_guid"),
