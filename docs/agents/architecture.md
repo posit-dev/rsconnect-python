@@ -25,6 +25,7 @@ Server classes subclass `AbstractRemoteServer` in `api.py`:
 - **`actions_content.py`**: content management (search, build history, bundle download).
 - **`actions_environment.py`**, **`actions_integration.py`**: public API for Connect execution environments and OAuth integrations.
 - **`bundle.py`**: `Manifest` and `Bundle`, plus `make_*_bundle()` builders per content type (notebook, Quarto, HTML, TensorFlow, Voila, API, Node.js, from an existing manifest).
+- **`entrypoints.py`**: `entrypoints.resolve()` reads the path and `--entrypoint` a command was given, per content type (Python app module reference or file, Node.js file, Quarto or notebook document, HTML or Voila landing page). Add a content type's entrypoint rules here, not in a command.
 - **`models.py`**: `AppModes` (canonical content types) and `TypedDict` models for API payloads.
 - **`metadata.py`**: on-disk stores. `ServerStore` holds saved server credentials in the platform config directory (see `config_dirname()`). `AppStore` records deployments, next to the content in an `rsconnect-python/` directory, falling back to the config directory.
 - **`environment.py`**: Python environment detection. Runs `subprocesses/inspect_environment.py` under the CLI interpreter; the inspector queries the content interpreter for its version and installed packages.

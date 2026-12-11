@@ -23,8 +23,8 @@ from warnings import warn
 import click
 
 from . import api
+from . import entrypoints
 from .bundle import (
-    get_default_entrypoint,
     make_api_bundle,
     make_quarto_source_bundle,
     read_manifest_file,
@@ -353,15 +353,7 @@ def validate_entry_point(entry_point: str | None, directory: str):
     :return: the fully expanded and validated entry point and the module file name..
     """
     warn("This method has been moved and will be deprecated.", DeprecationWarning, stacklevel=2)
-    if not entry_point:
-        entry_point = get_default_entrypoint(directory)
-
-    parts = entry_point.split(":")
-
-    if len(parts) > 2:
-        raise RSConnectException('Entry point is not in "module:object" format.')
-
-    return entry_point
+    return entrypoints.resolve(AppModes.PYTHON_API, directory, entry_point).entrypoint
 
 
 def deploy_app(

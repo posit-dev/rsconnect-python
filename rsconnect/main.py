@@ -82,6 +82,7 @@ from .api import (
     SPCSConnectServer,
     server_supports_git_metadata,
 )
+from . import entrypoints
 from .bundle import (
     default_title_from_bundle,
     default_title_from_manifest,
@@ -97,12 +98,9 @@ from .bundle import (
     open_bundle,
     read_bundle_app_mode,
     read_manifest_app_mode,
-    resolve_shiny_express_entrypoint,
-    validate_entry_point,
     validate_extra_files,
     validate_file_is_notebook,
     validate_manifest_file,
-    validate_node_entry_point,
     write_api_manifest_json,
     write_environment_file,
     write_notebook_manifest_json,
@@ -2361,52 +2359,6 @@ def _warn_on_options_ignored_by_static_notebook(ctx: click.Context, extra_files:
         )
 
 
-def resolve_entrypoint_target(
-    path: str | None,
-    extra_files: Sequence[str],
-    entrypoint: str | None,
-    argument: str,
-    allow_directory: bool,
-) -> tuple[str, tuple[str, ...]]:
-    """The document (or, with allow_directory, the project directory) that a document command acts on,
-    and the extra files to include with it.
-
-    `--entrypoint` names a document relative to the positional path (default: the current
-    directory), so `deploy quarto DIR --entrypoint doc.qmd` is the same as `deploy quarto DIR/doc.qmd`.
-    With `--entrypoint`, the first positional is the path only when it is a directory or the entrypoint
-    document itself. Otherwise it is the first extra file, as in `deploy quarto -e doc.qmd extra.txt`.
-
-    :param argument: the positional argument's name in help, for messages.
-    :param allow_directory: whether the positional path may be a directory without `--entrypoint`.
-    """
-    extra_files = tuple(extra_files)
-    if entrypoint is None:
-        if path is None:
-            raise click.UsageError(f"Missing argument '{argument}'.")
-        if isdir(path) and not allow_directory:
-            raise click.UsageError(
-                f"'{path}' is a directory. Give the document as {argument}, or name it with --entrypoint."
-            )
-        return path, extra_files
-
-    if path is not None and not isdir(path):
-        candidates = [join(dirname(path), entrypoint), entrypoint]
-        if any(os.path.isfile(each) and os.path.samefile(each, path) for each in candidates):
-            return path, extra_files
-        # The first positional is an extra file, so the path is the default.
-        extra_files = (path, *extra_files)
-        path = None
-
-    directory = "." if path is None else path
-    document = join(directory, entrypoint)
-    if not os.path.isfile(document):
-        raise click.UsageError(
-            f"The entrypoint '{entrypoint}' does not exist in '{directory}'. "
-            f"Give --entrypoint as the path of the document relative to {argument}."
-        )
-    return os.path.normpath(document), extra_files
-
-
 # noinspection SpellCheckingInspection,DuplicatedCode
 @deploy.command(
     name="notebook",
@@ -2540,7 +2492,8 @@ def deploy_notebook(
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
 
-    file, extra_files = resolve_entrypoint_target(file, extra_files, entrypoint, "FILE", False)
+    file, extra_files = entrypoints.split_path_argument(file, extra_files, entrypoint)
+    file = entrypoints.resolve(AppModes.JUPYTER_NOTEBOOK, file, entrypoint).entrypoint
 
     # TODO: This used to save a value in kwargs["extra_files"] which would get passed to
     # the executor and stored there, but it looks like that value was never read.
@@ -3112,7 +3065,7 @@ def deploy_pyproject(
 
     if app_mode in (AppModes.STREAMLIT_APP, AppModes.PYTHON_SHINY, AppModes.PYTHON_FASTAPI, AppModes.PYTHON_API):
         if app_mode == AppModes.PYTHON_SHINY:
-            entrypoint = resolve_shiny_express_entrypoint(entrypoint, directory)
+            entrypoint = entrypoints.shiny_express(entrypoint, directory)
         environment = Environment.create_python_environment(
             directory,
             requirements_file=requirements_file,
@@ -3456,13 +3409,8 @@ def deploy_quarto(
     set_verbosity(verbose, quiet)
     output_params(ctx, locals().items())
 
-    file_or_directory, extra_files = resolve_entrypoint_target(
-        file_or_directory, extra_files, entrypoint, "FILE_OR_DIRECTORY", True
-    )
-
-    base_dir = file_or_directory
-    if not isdir(file_or_directory):
-        base_dir = dirname(file_or_directory)
+    file_or_directory, extra_files = entrypoints.split_path_argument(file_or_directory, extra_files, entrypoint)
+    base_dir, file_or_directory = entrypoints.resolve(AppModes.STATIC_QUARTO, file_or_directory, entrypoint)
     extra_files = validate_extra_files(base_dir, extra_files)
 
     _warn_on_ignored_manifest(base_dir)
@@ -3946,7 +3894,7 @@ def generate_deploy_python(
         no_metadata: bool,
     ):
         set_verbosity(verbose, quiet)
-        entrypoint = validate_entry_point(entrypoint, directory)
+        entrypoint = entrypoints.resolve(app_mode, directory, entrypoint).entrypoint
         extra_files_list = validate_extra_files(directory, extra_files)
         requirements_file = resolve_requirements_file(directory, requirements_file, force_generate)
         environment = Environment.create_python_environment(
@@ -3959,7 +3907,7 @@ def generate_deploy_python(
         r_environment = None if exclude_renv else REnvironment.create(directory)
 
         if app_mode == AppModes.PYTHON_SHINY:
-            entrypoint = resolve_shiny_express_entrypoint(entrypoint, directory)
+            entrypoint = entrypoints.shiny_express(entrypoint, directory)
 
         # Get server version for metadata support check
         server_version = None
@@ -4139,7 +4087,7 @@ def deploy_nodejs(
     no_metadata: bool,
 ):
     set_verbosity(verbose, quiet)
-    entrypoint = validate_node_entry_point(entrypoint, directory)
+    entrypoint = entrypoints.resolve(AppModes.NODE_JS, directory, entrypoint).entrypoint
     extra_files_list = validate_extra_files(directory, extra_files)
     node_environment = NodeEnvironment.create(directory, node_executable=node)
 
@@ -4319,7 +4267,8 @@ def write_manifest_notebook(
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
-    file, extra_files = resolve_entrypoint_target(file, extra_files, entrypoint, "FILE", False)
+    file, extra_files = entrypoints.split_path_argument(file, extra_files, entrypoint)
+    file = entrypoints.resolve(AppModes.JUPYTER_NOTEBOOK, file, entrypoint).entrypoint
     with cli_feedback("Checking arguments"):
         validate_file_is_notebook(file)
 
@@ -4613,13 +4562,8 @@ def write_manifest_quarto(
     set_verbosity(verbose)
     output_params(ctx, locals().items())
 
-    file_or_directory, extra_files = resolve_entrypoint_target(
-        file_or_directory, extra_files, entrypoint, "FILE_OR_DIRECTORY", True
-    )
-
-    base_dir = file_or_directory
-    if not isdir(file_or_directory):
-        base_dir = dirname(file_or_directory)
+    file_or_directory, extra_files = entrypoints.split_path_argument(file_or_directory, extra_files, entrypoint)
+    base_dir, file_or_directory = entrypoints.resolve(AppModes.STATIC_QUARTO, file_or_directory, entrypoint)
 
     with cli_feedback("Checking arguments"):
         manifest_path = join(base_dir, "manifest.json")
@@ -4788,7 +4732,7 @@ def write_manifest_pyproject(
     environment: Environment | None = None
     if app_mode in api_modes:
         if app_mode == AppModes.PYTHON_SHINY:
-            entrypoint = resolve_shiny_express_entrypoint(entrypoint, directory)
+            entrypoint = entrypoints.shiny_express(entrypoint, directory)
         environment = inspect_python_environment()
         with cli_feedback("Creating manifest.json"):
             write_api_manifest_json(
@@ -5143,7 +5087,7 @@ def write_manifest_nodejs(
     output_params(ctx, locals().items())
 
     with cli_feedback("Checking arguments"):
-        entrypoint = validate_node_entry_point(entrypoint, directory)
+        entrypoint = entrypoints.resolve(AppModes.NODE_JS, directory, entrypoint).entrypoint
         manifest_path = join(directory, "manifest.json")
 
         if exists(manifest_path) and not overwrite:
@@ -5206,7 +5150,7 @@ def _write_framework_manifest(
     output_params(ctx, locals().items())
 
     with cli_feedback("Checking arguments"):
-        entrypoint = validate_entry_point(entrypoint, directory)
+        entrypoint = entrypoints.resolve(app_mode, directory, entrypoint).entrypoint
         manifest_path = join(directory, "manifest.json")
 
         if exists(manifest_path) and not overwrite:
@@ -5224,7 +5168,7 @@ def _write_framework_manifest(
 
     if app_mode == AppModes.PYTHON_SHINY:
         with cli_feedback("Inspecting Shiny for Python app"):
-            entrypoint = resolve_shiny_express_entrypoint(entrypoint, directory)
+            entrypoint = entrypoints.shiny_express(entrypoint, directory)
 
     with cli_feedback("Creating manifest.json"):
         environment_file_exists = write_api_manifest_json(
