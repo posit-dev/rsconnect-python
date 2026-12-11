@@ -7,12 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `deploy quarto`, `deploy notebook`, `write-manifest quarto`, and `write-manifest notebook` accept `--entrypoint`, like the other deploy commands. `deploy quarto DIR --entrypoint doc.qmd` deploys the same content as `deploy quarto DIR/doc.qmd`, and the positional path defaults to the current directory when `--entrypoint` is given. [#824](https://github.com/posit-dev/rsconnect-python/issues/824)
+
 ### Changed
 
 - `rsconnect bootstrap` requires Connect 2024.05.0 or later. It uses the stable provisioning endpoint.
 
 ### Fixed
 
+- Help text and messages name commands the way the CLI was invoked, so when another CLI mounts these commands (e.g. `posit connect`), they say `posit connect server add` rather than `rsconnect add`. They name the server-management commands under `server` (`server add`, `server remove`, `server bootstrap`) rather than their hidden top-level aliases. [#1005](https://github.com/posit-dev/rsconnect-python/issues/1005)
 - `rsconnect bootstrap` exits with status 1 when Connect returns an HTTP error (such as 404 from a Connect version that lacks the bootstrap endpoint), a 2xx status other than 200, or no API key. It reports the real status, writes errors to stderr only, and gives a clear message when the response body is not a JSON object. [#716](https://github.com/posit-dev/rsconnect-python/issues/716)
 - `rsconnect bootstrap` no longer prints the bootstrap JWT in `-vv` output. [#716](https://github.com/posit-dev/rsconnect-python/issues/716)
 

@@ -191,6 +191,7 @@ jobs:
       run: just promote-docs-in-s3
 
   test-connect-versions:
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -218,6 +219,6 @@ jobs:
         with:
           version: ${{ matrix.version }}
           # License file valid until 2026-12-05
-          license: ${{ secrets.CONNECT_LICENSE_FILE }}
+          license: ${{ secrets.CONNECT_LICENSE_TESTING }}
           command: |
             uv run --no-sync --group test ./scripts/runtests

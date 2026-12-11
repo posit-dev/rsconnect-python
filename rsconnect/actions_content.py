@@ -18,6 +18,7 @@ from .api import RSConnectServer, SPCSConnectServer, RSConnectClient, emit_task_
 from .exception import RSConnectException
 from .log import logger
 from .metadata import ContentBuildStore, ContentItemWithBuildState
+from .cli_name import cli_command
 from .models import (
     BuildStatus,
     ContentGuidWithBundle,
@@ -176,7 +177,7 @@ def build_start(
     content_items = build_store.get_content_items(status=BuildStatus.NEEDS_BUILD)
     if len(content_items) == 0:
         logger.info("Nothing to build...")
-        logger.info("\tUse `rsconnect content build add` to mark content for build.")
+        logger.info("\tUse `%s` to mark content for build." % cli_command("content build add"))
         return
 
     build_monitor = None
@@ -235,11 +236,11 @@ def build_start(
         )
         logger.info(
             "To find content items that _may_ still be running on the server, "
-            + "use: rsconnect content build ls --status RUNNING"
+            + "use: %s --status RUNNING" % cli_command("content build ls")
         )
         logger.info(
             "To retry the content build, including items that were interrupted "
-            + "or failed, use: rsconnect content build run --retry"
+            + "or failed, use: %s --retry" % cli_command("content build run")
         )
     finally:
         # make sure that we always mark the build as complete but note

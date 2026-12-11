@@ -1171,7 +1171,7 @@ class TestLoginCommand:
         result = runner.invoke(cli, ["logout", "--name", "myserver"])
 
         assert result.exit_code != 0
-        assert "not an OAuth" in result.output or "rsconnect remove" in result.output
+        assert "Use 'rsconnect server remove' to delete it." in result.output
 
     @patch("rsconnect.oauth.keyring_delete_tokens")
     @patch("rsconnect.main.server_store")
