@@ -3040,8 +3040,9 @@ contents before deployment.</p>
 </code></pre></div>
 <h2 id="deploy-notebook">deploy notebook<a class="headerlink" href="#deploy-notebook" title="Permanent link">#</a></h2>
 <p>Deploy a Jupyter notebook to Posit Connect or Posit Connect Cloud. This may be done by source or as a static HTML page. If the notebook is deployed as a static HTML page (--static), it cannot be scheduled or rerun on the Connect server.</p>
+<p>FILE is the path to the notebook. With --entrypoint, FILE may instead be the directory containing the notebook, and defaults to the current directory.</p>
 <p><strong>Usage:</strong></p>
-<div class="highlight"><pre><span></span><code>deploy notebook [OPTIONS] FILE [EXTRA_FILES]...
+<div class="highlight"><pre><span></span><code>deploy notebook [OPTIONS] [FILE] [EXTRA_FILES]...
 </code></pre></div>
 <p><strong>Options:</strong></p>
 <div class="highlight"><pre><span></span><code>  -n, --name TEXT                 The nickname of the Posit Connect server to
@@ -3140,6 +3141,10 @@ contents before deployment.</p>
                                   will not be added to the manifest, even when
                                   an renv.lock file is present (in the content
                                   directory or at RENV_PATHS_LOCKFILE).
+  -e, --entrypoint TEXT           The notebook to deploy, relative to FILE.
+                                  'deploy notebook DIR --entrypoint nb.ipynb'
+                                  deploys the same content as 'deploy notebook
+                                  DIR/nb.ipynb'.
   -S, --static                    Render the notebook locally and deploy the
                                   result as a static document. Will not
                                   include the notebook source. Static
@@ -3458,9 +3463,9 @@ contents before deployment.</p>
 </code></pre></div>
 <h2 id="deploy-quarto">deploy quarto<a class="headerlink" href="#deploy-quarto" title="Permanent link">#</a></h2>
 <p>Deploy a Quarto document or project to Posit Connect or Posit Connect Cloud. Should the content use the Quarto Jupyter engine, an environment file ("requirements.txt") is created and included in the deployment if one does not already exist.</p>
-<p>FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project.</p>
+<p>FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project. It defaults to the current directory when --entrypoint is given.</p>
 <p><strong>Usage:</strong></p>
-<div class="highlight"><pre><span></span><code>deploy quarto [OPTIONS] FILE_OR_DIRECTORY [EXTRA_FILES]...
+<div class="highlight"><pre><span></span><code>deploy quarto [OPTIONS] [FILE_OR_DIRECTORY] [EXTRA_FILES]...
 </code></pre></div>
 <p><strong>Options:</strong></p>
 <div class="highlight"><pre><span></span><code>  -n, --name TEXT                 The nickname of the Posit Connect server to
@@ -3559,6 +3564,10 @@ contents before deployment.</p>
                                   will not be added to the manifest, even when
                                   an renv.lock file is present (in the content
                                   directory or at RENV_PATHS_LOCKFILE).
+  -e, --entrypoint TEXT           The Quarto document to deploy, relative to
+                                  FILE_OR_DIRECTORY. 'deploy quarto DIR
+                                  --entrypoint doc.qmd' deploys the same
+                                  content as 'deploy quarto DIR/doc.qmd'.
   -x, --exclude TEXT              Specify a glob pattern for ignoring files
                                   when building the bundle. Note that your
                                   shell may try to expand this which will not

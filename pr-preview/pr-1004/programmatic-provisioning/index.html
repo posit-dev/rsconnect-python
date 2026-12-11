@@ -1129,14 +1129,14 @@
 
 
 <h1 id="programmatic-provisioning">Programmatic Provisioning<a class="headerlink" href="#programmatic-provisioning" title="Permanent link">#</a></h1>
-<p>Posit Connect supports the programmatic bootstrapping of an administrator API key
-for scripted provisioning tasks. This process is supported by the <code>rsconnect bootstrap</code> command,
-which uses a JSON Web Token to request an initial API key from a fresh Connect instance.</p>
+<p>The <code>rsconnect bootstrap</code> command uses a JSON Web Token to request an API key for
+programmatic provisioning from a Connect instance running version 2024.05.0 or later.</p>
 <div class="highlight"><pre><span></span><code>rsconnect<span class="w"> </span>bootstrap<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--server<span class="w"> </span>https://connect.example.org:3939<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--jwt-keypath<span class="w"> </span>/path/to/secret.key
 </code></pre></div>
-<p>The bootstrap API key is for an installation controller. On Connect versions where the bootstrap API key does not belong to a user, the key cannot own or deploy content. To deploy content, create a user and an API key for that user.</p>
+<p>A bootstrap key that belongs to a service principal cannot own or deploy content.
+For deployment instructions, see <a href="../deploying/">Deploying Content</a>.</p>
 <p>A full description on how to use <code>rsconnect bootstrap</code> in a provisioning workflow is provided in the Connect administrator guide's
 <a href="https://docs.posit.co/connect/admin/programmatic-provisioning">programmatic provisioning</a> documentation.</p>
 

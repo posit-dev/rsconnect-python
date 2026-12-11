@@ -1915,11 +1915,16 @@ a manifest from inside it is rejected.</p>
 </code></pre></div>
 <h2 id="write-manifest-notebook">write-manifest notebook<a class="headerlink" href="#write-manifest-notebook" title="Permanent link">#</a></h2>
 <p>Create a manifest.json file for a Jupyter notebook for later deployment. This will create an environment file ("requirements.txt") if one does not exist. All files are created in the same directory as the notebook file.</p>
+<p>FILE is the path to the notebook. With --entrypoint, FILE may instead be the directory containing the notebook, and defaults to the current directory.</p>
 <p><strong>Usage:</strong></p>
-<div class="highlight"><pre><span></span><code>write-manifest notebook [OPTIONS] FILE [EXTRA_FILES]...
+<div class="highlight"><pre><span></span><code>write-manifest notebook [OPTIONS] [FILE] [EXTRA_FILES]...
 </code></pre></div>
 <p><strong>Options:</strong></p>
-<div class="highlight"><pre><span></span><code>  -o, --overwrite                 Overwrite manifest.json, if it exists.
+<div class="highlight"><pre><span></span><code>  -e, --entrypoint TEXT           The notebook to write a manifest for,
+                                  relative to FILE. 'write-manifest notebook
+                                  DIR --entrypoint nb.ipynb' is the same as
+                                  'write-manifest notebook DIR/nb.ipynb'.
+  -o, --overwrite                 Overwrite manifest.json, if it exists.
   -p, --python PATH               Path to Python interpreter whose environment
                                   should be used.
   --override-python-version PYTHON-VERSION
@@ -2054,12 +2059,17 @@ a manifest from inside it is rejected.</p>
 </code></pre></div>
 <h2 id="write-manifest-quarto">write-manifest quarto<a class="headerlink" href="#write-manifest-quarto" title="Permanent link">#</a></h2>
 <p>Create a manifest.json file for a Quarto document or project for later deployment. Should the content use the Quarto Jupyter engine, an environment file ("requirements.txt") is created if one does not already exist. All files are created in the same directory as the project.</p>
-<p>FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project.</p>
+<p>FILE_OR_DIRECTORY is the path to a single-file Quarto document or the directory containing a Quarto project. It defaults to the current directory when --entrypoint is given.</p>
 <p><strong>Usage:</strong></p>
-<div class="highlight"><pre><span></span><code>write-manifest quarto [OPTIONS] FILE_OR_DIRECTORY [EXTRA_FILES]...
+<div class="highlight"><pre><span></span><code>write-manifest quarto [OPTIONS] [FILE_OR_DIRECTORY] [EXTRA_FILES]...
 </code></pre></div>
 <p><strong>Options:</strong></p>
-<div class="highlight"><pre><span></span><code>  -o, --overwrite                 Overwrite manifest.json, if it exists.
+<div class="highlight"><pre><span></span><code>  -e, --entrypoint TEXT           The Quarto document to write a manifest for,
+                                  relative to FILE_OR_DIRECTORY. 'write-
+                                  manifest quarto DIR --entrypoint doc.qmd' is
+                                  the same as 'write-manifest quarto
+                                  DIR/doc.qmd'.
+  -o, --overwrite                 Overwrite manifest.json, if it exists.
   -x, --exclude TEXT              Specify a glob pattern for ignoring files
                                   when building the bundle. Note that your
                                   shell may try to expand this which will not
