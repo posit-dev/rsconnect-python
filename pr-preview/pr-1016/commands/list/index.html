@@ -1130,7 +1130,7 @@
 
 <h1 id="rsconnect-server-list">rsconnect server list<a class="headerlink" href="#rsconnect-server-list" title="Permanent link">#</a></h1>
 <p>Show the stored information about each known server nickname.</p>
-<p>With --format json, print an array with one object per server, with the keys name, url, kind ("api_key", "oauth", "connect_cloud", "shinyapps", "snowflake", or "unknown" for an entry that matches none of them), default, insecure, and ca_cert (whether a CA certificate is saved), plus account for Posit Connect Cloud and shinyapps.io servers, and snowflake_connection_name for Snowflake servers. Secrets are never printed.</p>
+<p>With --format json, print an array with one object per server, with the keys name, url, kind ("api_key", "oauth", "connect_cloud", "shinyapps", "snowflake", or "unknown" for an entry that matches none of them), default, insecure, and ca_cert (whether a CA certificate is saved), plus account (the account name) for Posit Connect Cloud and shinyapps.io servers, account_id for Posit Connect Cloud servers (null when not yet known), and snowflake_connection_name for Snowflake servers. Secrets are never printed.</p>
 <p><strong>Usage:</strong></p>
 <div class="highlight"><pre><span></span><code>rsconnect server list [OPTIONS]
 </code></pre></div>
