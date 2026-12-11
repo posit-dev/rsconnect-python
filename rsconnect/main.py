@@ -260,17 +260,19 @@ def _set_json_verbosity(verbose: int) -> None:
         logger.setLevel(VERBOSE if verbose == 1 else logging.DEBUG)
 
 
-def output_format_option(help: str) -> Callable[[Callable[..., T]], Callable[..., T]]:
+def output_format_option(help: str, short_flag: str | None = None) -> Callable[[Callable[..., T]], Callable[..., T]]:
     """Add `--format [text|json]` and its `--json` alias, passed on as `output_format`.
 
-    Text is the default. In JSON mode a command prints one JSON document on stdout
-    and sends everything else, including errors, to stderr.
+    Text is the default. In JSON mode a command prints JSON on stdout and sends
+    everything else, including errors, to stderr. `short_flag` (such as "-f") adds
+    a short alias for `--format`.
     """
+    format_flags = ["--format", short_flag] if short_flag else ["--format"]
 
     def decorate(func: Callable[..., T]) -> Callable[..., T]:
         @click.option("--json", "json_flag", is_flag=True, help="Same as --format json.")
         @click.option(
-            "--format",
+            *format_flags,
             "output_format",
             type=click.Choice(["text", "json"]),
             help=help + "  [default: text]",
@@ -2058,7 +2060,7 @@ def token(
         fail(exc.message)
 
     if output_format == "json":
-        click.echo(json.dumps({"access_token": access_token, "token_type": "Bearer", "server": url}))
+        click.echo(json.dumps({"access_token": access_token, "token_type": "Bearer", "server": url}, indent=2))
     else:
         click.echo(access_token)
 
@@ -2120,10 +2122,10 @@ def info(file: str, output_format: str):
                 file_name = deployment.get("filename")
                 entry_point, primary_document = describe_manifest(file_name)
                 # Connect Cloud records are keyed "URL#account", since all accounts share one API URL.
-                server_url, _, account = deployment.get("server_url").partition("#")
+                server_url, _, account = (deployment.get("server_url") or "").partition("#")
                 result.append(
                     {
-                        "server_url": server_url,
+                        "server_url": server_url or None,
                         "account": account or None,
                         "app_url": deployment.get("app_url"),
                         "app_id": deployment.get("app_id"),
@@ -6163,13 +6165,7 @@ def get_build_history(
     metavar="TEXT",
     help="The task ID of the build.",
 )
-@click.option(
-    "--format",
-    "-f",
-    type=click.Choice(LogOutputFormat._all),
-    default=LogOutputFormat.DEFAULT,
-    help="The output format of the logs. Defaults to text.",
-)
+@output_format_option("The output format of the logs.", short_flag="-f")
 @click.pass_context
 def get_build_logs(
     ctx: click.Context,
@@ -6181,7 +6177,7 @@ def get_build_logs(
     cacert: str | None,
     guid: str,
     task_id: str | None,
-    format: LogOutputFormat.All,
+    output_format: LogOutputFormat.All,
     verbose: int,
 ):
     set_verbosity(verbose)
@@ -6199,7 +6195,7 @@ def get_build_logs(
         ).validate_server()
         if not isinstance(ce.remote_server, (RSConnectServer, SPCSConnectServer)):
             raise requires_connect_server()
-        for line in emit_build_log(ce.remote_server, guid, format, task_id):
+        for line in emit_build_log(ce.remote_server, guid, output_format, task_id):
             sys.stdout.write(line)
 
 
@@ -6231,13 +6227,7 @@ def get_build_logs(
     default=1,
     help="Defines the number of seconds between polls when polling for build output. Defaults to 1.",
 )
-@click.option(
-    "--format",
-    "-f",
-    type=click.Choice(LogOutputFormat._all),
-    default=LogOutputFormat.DEFAULT,
-    help="The output format of the logs. Defaults to text.",
-)
+@output_format_option("The output format of the logs.", short_flag="-f")
 @click.option(
     "--debug",
     is_flag=True,
@@ -6264,14 +6254,14 @@ def start_content_build(
     retry: bool,
     all: bool,
     poll_wait: int,
-    format: LogOutputFormat.All,
+    output_format: LogOutputFormat.All,
     debug: bool,
     force: bool,
     verbose: int,
 ):
     set_verbosity(verbose)
     output_params(ctx, locals().items())
-    logger.set_log_output_format(format)
+    logger.set_log_output_format(output_format)
     with cli_feedback("", stderr=True):
         ce = RSConnectExecutor(
             ctx=ctx,

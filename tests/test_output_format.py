@@ -13,6 +13,7 @@ import pytest
 from click.testing import CliRunner
 
 from rsconnect import VERSION
+from rsconnect.api import RSConnectServer
 from rsconnect.main import cli
 from rsconnect.metadata import AppStore, ServerStore
 
@@ -214,6 +215,20 @@ class TestInfo:
         assert deployment["server_url"] == "https://api.connect.posit.cloud"
         assert deployment["account"] == "acct-id"
 
+    def test_json_without_server_url(self, tmp_path: Any):
+        app = tmp_path / "app.py"
+        app.write_text("")
+        store = AppStore(str(app))
+        store._set("x", {"filename": str(app), "app_mode": "python-api"})  # pyright: ignore[reportPrivateUsage]
+        store.save()
+
+        result = _invoke(["info", str(app), "--json"])
+
+        assert result.exit_code == 0, result.stderr
+        [deployment] = json.loads(result.stdout)
+        assert deployment["server_url"] is None
+        assert deployment["account"] is None
+
     def test_json_without_deployments(self, tmp_path: Any):
         result = _invoke(["info", str(tmp_path), "--json"])
         assert result.exit_code == 0, result.stderr
@@ -292,3 +307,17 @@ class TestConnectLists:
         expected = json.loads(open("tests/testdata/connect-responses/%s" % fixture).read())
         assert json.loads(result.stdout) == expected
         assert result.stdout.endswith("}\n]\n") or result.stdout == "[]\n"
+
+
+class TestBuildLogFormat:
+    @pytest.mark.parametrize("args", [["--json"], ["-f", "json"], ["--format", "json"]])
+    def test_build_logs_json(self, args: list[str]):
+        with (
+            mock.patch("rsconnect.main.RSConnectExecutor") as executor,
+            mock.patch("rsconnect.main.emit_build_log", return_value=iter([])) as emit,
+        ):
+            executor.return_value.validate_server.return_value.remote_server = mock.MagicMock(spec=RSConnectServer)
+            result = _invoke(["content", "build", "logs", "-s", CONNECT_SERVER, "-k", API_KEY, "-g", "abc", *args])
+
+        assert result.exit_code == 0, result.stderr
+        assert emit.call_args.args[2] == "json"

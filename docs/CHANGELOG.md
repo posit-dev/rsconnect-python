@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `deploy quarto`, `deploy notebook`, `write-manifest quarto`, and `write-manifest notebook` accept `--entrypoint`, like the other deploy commands. `deploy quarto DIR --entrypoint doc.qmd` deploys the same content as `deploy quarto DIR/doc.qmd`, and the positional path defaults to the current directory when `--entrypoint` is given. [#824](https://github.com/posit-dev/rsconnect-python/issues/824)
-- `version`, `list` (`server list`), `info`, `details` (`server details`), `environment list`, `integration list`, and `integration templates list` accept `--format [text|json]`, so other tools can read their output. Text is the default. With `--format json`, stdout holds a single JSON document and errors go to stderr. `list --format json` describes each saved server (nickname, URL, kind, default, TLS settings) and never prints secrets. `--json` is an alias for `--format json` on these commands and on `token`. [#760](https://github.com/posit-dev/rsconnect-python/issues/760)
+- `version`, `list` (`server list`), `info`, `details` (`server details`), `environment list`, `integration list`, and `integration templates list` accept `--format [text|json]`, so other tools can read their output. Text is the default. With `--format json`, stdout holds a single JSON document and errors go to stderr. `list --format json` describes each saved server (nickname, URL, kind, default, TLS settings) and never prints secrets. `--json` is an alias for `--format json` on these commands and on `token`, `content build logs`, and `content build run`. [#760](https://github.com/posit-dev/rsconnect-python/issues/760)
 
 ### Fixed
 
