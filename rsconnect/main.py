@@ -990,13 +990,10 @@ def _connect_cloud_login(
 
 
 @cli.command(
-    short_help="Create an initial admin user to bootstrap a Connect instance.",
+    short_help="Request an API key to provision a Connect instance.",
     help=(
-        "Creates an initial admin user to bootstrap a Connect instance. Returns the provisioned API key. "
-        "The bootstrap API key is for an installation controller. "
-        "On Connect versions where the bootstrap API key does not belong to a user, "
-        "the key cannot own or deploy content. "
-        "To deploy content, create a user and an API key for that user."
+        "Requests a bootstrap API key for provisioning a Connect instance. "
+        "A key belonging to a service principal cannot own or deploy content."
     ),
     no_args_is_help=True,
 )

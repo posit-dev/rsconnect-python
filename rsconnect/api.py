@@ -1203,10 +1203,10 @@ class RSConnectClient(BearerTokenHTTPServer):
 
 class _StatusKeepingClient(RSConnectClient):
     """
-    Returns every response as an HTTPResponse, so the caller sees the status of each one.
+    Keep the HTTP status for bootstrap, which accepts only a 200 response.
 
-    RSConnectClient replaces the response of a 2xx request that has a JSON body with the parsed body,
-    which hides the status. Only the bootstrap requests use this client.
+    RSConnectClient normally returns the parsed JSON for any successful response,
+    so callers can use it directly. That discards the status needed by bootstrap.
     """
 
     def _tweak_response(self, response: HTTPResponse) -> JsonData | HTTPResponse:
