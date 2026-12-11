@@ -196,12 +196,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version:
-          - "preview"   # nightly pre-release build of Connect
-          - "release"   # special value that always points to the latest Connect release
-          - "2025.09.0" # jammy
-          - "2025.03.0" # jammy
-          - "2024.12.0" # jammy
+        include:
+          - version: preview
+            image: ghcr.io/posit-dev/connect-preview:daily
+          - version: release
+            image: ghcr.io/posit-dev/connect:latest
+          - version: "2025.09.0"
+            image: rstudio/rstudio-connect:jammy-2025.09.0
+          - version: "2025.03.0"
+            image: rstudio/rstudio-connect:jammy-2025.03.0
+          - version: "2024.12.0"
+            image: rstudio/rstudio-connect:jammy-2024.12.0
     name: Integration tests against Connect ${{ matrix.version }}
     env:
       python-version: '3.13'
@@ -210,15 +215,9 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: ">=0.9.0"
-      # Prepare the environment on the runner BEFORE entering with-connect, so
-      # no build/resolve/interpreter-fetch happens over the network mid-test.
       - run: uv sync --python ${{ env.python-version }} --group test
-      - run: uv run --no-sync rsconnect version
-      - name: Run integration tests
-        uses: posit-dev/with-connect@0783dabdd24e360e985a4588ce1239c3dc31c542 # main
-        with:
-          version: ${{ matrix.version }}
-          # License file valid until 2026-12-05
-          license: ${{ secrets.CONNECT_LICENSE_TESTING }}
-          command: |
-            uv run --no-sync --group test ./scripts/runtests
+      - name: Bootstrap a fresh Connect server and run integration tests
+        env:
+          CONNECT_TEST_IMAGE: ${{ matrix.image }}
+          CONNECT_TEST_LICENSE: ${{ secrets.CONNECT_LICENSE_TESTING }}
+        run: bash scripts/test-live-bootstrap
