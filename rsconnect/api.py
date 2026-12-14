@@ -589,6 +589,7 @@ class RSConnectClient(BearerTokenHTTPServer):
         # Bootstrap must inspect the HTTP status even when Connect returns JSON.
         client = _StatusKeepingClient(self._server, cookies=self._cookies)
         client._suppress_oauth_response_logging = True
+        client._discard_invalid_utf8_response = True
         return cast(HTTPResponse, client.post("v1/bootstrap"))
 
     def server_settings(self) -> ServerSettings:

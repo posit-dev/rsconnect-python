@@ -86,6 +86,21 @@ class TestHTTPSupport(TestCase):
         with self.assertRaises(ValueError):
             HTTPServer("ftp://example.com")
 
+    def test_invalid_utf8_still_fails_for_ordinary_requests(self):
+        from unittest.mock import Mock, patch
+
+        reply = Mock()
+        reply.status = 200
+        reply.reason = "OK"
+        reply.read.return_value = b"task log\xff"
+        reply.getheader.return_value = "text/plain"
+        reply.getheaders.return_value = []
+        with HTTPServer("http://example.com") as server:
+            transport = cast(Any, server._conn)
+            with patch.object(transport, "request"), patch.object(transport, "getresponse", return_value=reply):
+                with self.assertRaises(UnicodeDecodeError):
+                    server.get("/task-log")
+
     def test_request_timeout_override_does_not_change_the_default(self):
         from unittest.mock import patch
 
