@@ -727,7 +727,11 @@ class HTTPServer:
             try:
                 response, response_body = self._request_with_deadline(conn, method, full_uri, body, headers)
                 if decode_response:
-                    response_body = response_body.decode("utf-8").strip()
+                    try:
+                        response_body = response_body.decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        logger.debug("Response body is not valid UTF-8.")
+                        response_body = ""
 
                 self._log_response(response, response_body)
             finally:

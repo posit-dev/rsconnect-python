@@ -2245,7 +2245,7 @@ def _bootstrap_args(server: str) -> list[str]:
     return ["bootstrap", "--server", server, "--jwt-keypath", "tests/testdata/jwt/secret.key", "--insecure"]
 
 
-def _bootstrap_responder(status: int, body: str, content_type: str, seen_tokens: list[str]):
+def _bootstrap_responder(status: int, body: str | bytes, content_type: str, seen_tokens: list[str]):
     """
     Returns an httpretty callback that records the JWT of each request and sends a fixed response.
     """
@@ -2506,6 +2506,13 @@ class TestBootstrapFailure:
             ),
             pytest.param(
                 500,
+                b"\xff",
+                _JSON,
+                "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n",
+                id="500-invalid-utf8",
+            ),
+            pytest.param(
+                500,
                 json.dumps({"api_key": "leaked-key-456"}),
                 _JSON,
                 "Error: Bootstrap failed with HTTP 500. Unexpected response status.\n",
@@ -2546,6 +2553,7 @@ class TestBootstrapFailure:
                 id="200-non-string-api-key",
             ),
             pytest.param(200, "<html><body>Connect</body></html>", "text/html", UNEXPECTED_BODY, id="200-html-body"),
+            pytest.param(200, b'{"api_key": "\xff"}', _JSON, UNEXPECTED_BODY, id="200-invalid-utf8"),
             pytest.param(200, "[]", _JSON, UNEXPECTED_BODY, id="200-json-list"),
             pytest.param(200, json.dumps("abc"), _JSON, UNEXPECTED_BODY, id="200-json-string"),
             pytest.param(200, "123", _JSON, UNEXPECTED_BODY, id="200-json-number"),
