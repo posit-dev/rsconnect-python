@@ -251,8 +251,9 @@ class TestTokenCommand:
         assert result.exit_code == 0, result.stderr
         assert result.stdout == "stored-at\n"
 
-    def test_json(self):
-        result = _invoke(["-n", "myserver", "--format", "json"])
+    @pytest.mark.parametrize("flag", [["--format", "json"], ["--json"]])
+    def test_json(self, flag: list[str]):
+        result = _invoke(["-n", "myserver", *flag])
 
         assert result.exit_code == 0, result.stderr
         assert json.loads(result.stdout) == {"access_token": "stored-at", "token_type": "Bearer", "server": FAKE_URL}

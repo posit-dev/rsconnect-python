@@ -2267,7 +2267,7 @@ class TestConnectCloudPrimaryFile(unittest.TestCase):
         self.assertEqual(executor.primary_file_for_connect_cloud(), "app.py")
 
     def test_module_entrypoint_resolves_to_the_file(self):
-        # Python app manifests carry "module" or "module:object" (bundle.validate_entry_point),
+        # Python app manifests carry "module" or "module:object" (entrypoint.resolve),
         # but Connect Cloud fails the publish unless it is given the file itself.
         executor = self._executor(
             _bundle_with_manifest(
