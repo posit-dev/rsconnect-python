@@ -2,21 +2,41 @@
 set -euo pipefail
 
 # Older Connect releases allow bootstrap only before the first user exists.
-license_file=$(mktemp)
+test_dir=$(mktemp -d)
+license_file="$test_dir/rstudio-connect.lic"
+expect_principal=${CONNECT_TEST_BOOTSTRAP_PRINCIPAL:-false}
 container=''
 cleanup() {
-    rm -f "$license_file"
+    rm -f "$license_file" "$test_dir/current-user.json"
+    rmdir "$test_dir"
     if [[ -n "$container" ]]; then docker rm -fv "$container" >/dev/null; fi
 }
 trap cleanup EXIT
+
+mask_credential() {
+    if [[ ${GITHUB_ACTIONS:-} == true ]]; then echo "::add-mask::$1"; fi
+}
+
+connect_api() {
+    local path=$1
+    shift
+    curl --silent --show-error --max-time 30 "$@" \
+        --header "Authorization: Key $CONNECT_API_KEY" "$CONNECT_SERVER/__api__/v1/$path"
+}
+
 printf '%s\n' "${CONNECT_TEST_LICENSE:?Connect test license required}" > "$license_file"
 unset CONNECT_TEST_LICENSE CONNECT_API_KEY
 export CONNECT_BOOTSTRAP_SECRETKEY
 CONNECT_BOOTSTRAP_SECRETKEY=$(openssl rand -base64 32)
-if [[ ${GITHUB_ACTIONS:-} == true ]]; then echo "::add-mask::$CONNECT_BOOTSTRAP_SECRETKEY"; fi
+mask_credential "$CONNECT_BOOTSTRAP_SECRETKEY"
+server_env=(--env CONNECT_BOOTSTRAP_ENABLED=true --env CONNECT_BOOTSTRAP_SECRETKEY
+    --env CONNECT_SERVER_ALLOWCONFIRMEDUSERS=true)
+if [[ "$expect_principal" == true ]]; then
+    server_env+=(--env CONNECT_EARLYACCESS_BOOTSTRAPPRINCIPAL=true)
+fi
 container=$(docker run --detach --privileged --publish 127.0.0.1::3939 \
     --mount "type=bind,source=$license_file,target=/var/lib/rstudio-connect/rstudio-connect.lic,readonly" \
-    --env CONNECT_BOOTSTRAP_ENABLED=true --env CONNECT_BOOTSTRAP_SECRETKEY "${CONNECT_TEST_IMAGE:?}")
+    "${server_env[@]}" "${CONNECT_TEST_IMAGE:?}")
 export CONNECT_SERVER
 CONNECT_SERVER="http://$(docker port "$container" 3939/tcp)"
 curl --silent --show-error --fail --retry 60 --retry-delay 2 --retry-all-errors --retry-max-time 120 \
@@ -26,17 +46,49 @@ export CONNECT_API_KEY
 CONNECT_API_KEY=$(uv run --no-sync rsconnect bootstrap --server "$CONNECT_SERVER" --raw)
 unset CONNECT_BOOTSTRAP_SECRETKEY
 [[ -n "$CONNECT_API_KEY" ]]
-if [[ ${GITHUB_ACTIONS:-} == true ]]; then echo "::add-mask::$CONNECT_API_KEY"; fi
+mask_credential "$CONNECT_API_KEY"
 users="$CONNECT_SERVER/__api__/v1/users"
 anonymous_status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' "$users")
 case "$anonymous_status" in
     401|403) ;;
     *) echo "Expected anonymous user listing to be denied, got HTTP $anonymous_status" >&2; exit 1 ;;
 esac
-status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-    --header "Authorization: Key $CONNECT_API_KEY" "$users")
+status=$(connect_api users --output /dev/null --write-out '%{http_code}')
 if [[ "$status" != 200 ]]; then
     echo "Expected the bootstrap key to authorize user listing, got HTTP $status" >&2
     exit 1
 fi
+
+# A principal key can list users, but has no current user of its own.
+current_user="$test_dir/current-user.json"
+status=$(connect_api user --output "$current_user" --write-out '%{http_code}')
+if [[ "$status" == 403 ]] && jq -e '.code == 22' "$current_user" >/dev/null; then
+    password=$(openssl rand -hex 32)
+    mask_credential "$password"
+    owner_guid=$(jq -n --arg password "$password" '{
+        username: "bootstrap_deploy_test",
+        first_name: "Bootstrap",
+        last_name: "Deployment Test",
+        email: "bootstrap_deploy_test@example.invalid",
+        user_role: "administrator",
+        password: $password,
+        __confirmed: true
+    }' | connect_api users --fail --header 'Content-Type: application/json' --data-binary @- |
+        jq -er '.guid | strings | select(length > 0)')
+    unset password
+    CONNECT_API_KEY=$(connect_api "users/$owner_guid/keys" --fail --header 'Content-Type: application/json' \
+        --data '{"name":"rsconnect-python integration tests"}' | jq -er '.key | strings | select(length > 0)')
+    mask_credential "$CONNECT_API_KEY"
+    if ! connect_api user --fail | jq -e --arg owner "$owner_guid" '.guid == $owner' >/dev/null; then
+        echo "Expected the deployment API key to belong to the provisioned user" >&2
+        exit 1
+    fi
+elif [[ "$expect_principal" == true ]]; then
+    echo "Expected a principal key (HTTP 403 with code 22 from /v1/user), got HTTP $status" >&2
+    exit 1
+elif [[ "$status" != 200 ]]; then
+    echo "Expected the legacy bootstrap user from /v1/user, got HTTP $status" >&2
+    exit 1
+fi
+
 uv run --no-sync --group test ./scripts/runtests

@@ -207,6 +207,9 @@ jobs:
             image: rstudio/rstudio-connect:jammy-2025.03.0
           - version: "2024.12.0"
             image: rstudio/rstudio-connect:jammy-2024.12.0
+          - version: principal mode
+            image: ${{ vars.CONNECT_PRINCIPAL_TEST_IMAGE || 'ghcr.io/posit-dev/connect-preview:daily' }}
+            principal: 'true'
     name: Integration tests against Connect ${{ matrix.version }}
     env:
       python-version: '3.13'
@@ -219,5 +222,6 @@ jobs:
       - name: Bootstrap a fresh Connect server and run integration tests
         env:
           CONNECT_TEST_IMAGE: ${{ matrix.image }}
+          CONNECT_TEST_BOOTSTRAP_PRINCIPAL: ${{ matrix.principal || 'false' }}
           CONNECT_TEST_LICENSE: ${{ secrets.CONNECT_LICENSE_TESTING }}
         run: bash scripts/test-live-bootstrap

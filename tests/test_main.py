@@ -2064,6 +2064,18 @@ class TestMain:
         assert match is not None, "Could not find deployed content URL in:\n" + caplog.text
         return match.group(1)
 
+    def test_deploy_static_content_with_bootstrapped_credential(self, tmp_path, caplog):
+        entrypoint = tmp_path / "index.html"
+        entrypoint.write_text("<h1>Bootstrap deployment test</h1>", encoding="utf-8")
+        args = self.create_deploy_args("html", str(entrypoint))
+        with caplog.at_level("INFO"):
+            deployed = CliRunner().invoke(cli, args)
+        assert deployed.exit_code == 0, deployed.output
+
+        client = RSConnectClient(RSConnectServer(require_connect(), require_api_key()))
+        content = client.content_get(self._deployed_content_guid(caplog))
+        assert content["owner_guid"] == client.me()["guid"]
+
     def test_default_deploy_does_not_activate_broken_bundle(self, caplog):
         # #769: the default flow deploys a draft, verifies it, and only then activates
         # it. A broken redeploy must fail AND leave the previously-active (working)

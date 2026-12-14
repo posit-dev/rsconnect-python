@@ -26,10 +26,6 @@ BOOTSTRAP_EXP = timedelta(minutes=15)
 
 SECRET_KEY_ENV = "CONNECT_BOOTSTRAP_SECRETKEY"
 
-_UNEXPECTED_BODY_MESSAGE = (
-    "Bootstrap failed. The server returned an unexpected response body (expected a JSON object with api_key)."
-)
-
 
 def read_secret_key(keypath: str | None) -> bytes:
     """
@@ -118,7 +114,9 @@ def produce_bootstrap_output(status: int, json_data: JsonData) -> dict[str, int 
         raise RSConnectException(_bootstrap_failure_message(status))
 
     if not isinstance(json_data, dict):
-        raise RSConnectException(_UNEXPECTED_BODY_MESSAGE)
+        raise RSConnectException(
+            "Bootstrap failed. The server returned an unexpected response body (expected a JSON object with api_key)."
+        )
 
     api_key = json_data.get("api_key", "")
     if not isinstance(api_key, str):
