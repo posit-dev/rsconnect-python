@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `deploy quarto`, `deploy notebook`, `write-manifest quarto`, and `write-manifest notebook` accept `--entrypoint`, like the other deploy commands. `deploy quarto DIR --entrypoint doc.qmd` deploys the same content as `deploy quarto DIR/doc.qmd`, and the positional path defaults to the current directory when `--entrypoint` is given. [#824](https://github.com/posit-dev/rsconnect-python/issues/824)
 - `version`, `list` (`server list`), `info`, `details` (`server details`), `environment list`, `integration list`, and `integration templates list` accept `--format [text|json]`, so other tools can read their output. Text is the default. With `--format json`, stdout holds a single JSON document and errors go to stderr. `list --format json` describes each saved server (nickname, URL, kind, default, TLS settings) and never prints secrets. `--json` is an alias for `--format json` on these commands and on `token`, `content build logs`, and `content build run`. [#760](https://github.com/posit-dev/rsconnect-python/issues/760)
 
+### Changed
+
+- The browser page that `login` shows after you respond to Posit Connect's consent screen is restyled and says what happened. After Allow, it sends you back to the terminal; after Deny or an error, it says the sign-in was canceled or failed and how to try again. [#1009](https://github.com/posit-dev/rsconnect-python/issues/1009)
+
 ### Fixed
 
 - Help text and messages name commands the way the CLI was invoked, so when another CLI mounts these commands (e.g. `posit connect`), they say `posit connect server add` rather than `rsconnect add`. They name the server-management commands under `server` (`server add`, `server remove`, `server bootstrap`) rather than their hidden top-level aliases. [#1005](https://github.com/posit-dev/rsconnect-python/issues/1005)

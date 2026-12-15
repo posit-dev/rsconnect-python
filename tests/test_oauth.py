@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
+import queue
+import threading
+from http.server import HTTPServer
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -315,6 +319,68 @@ def test_browser_callback_error_does_not_expose_description():
 
     assert "invalid_request" in str(raised.value)
     assert secret not in str(raised.value)
+
+
+class TestCallbackPage:
+    """Request the callback handler over HTTP, as the browser does."""
+
+    def _get(self, query: str) -> tuple[http.client.HTTPResponse, str, tuple[str, str | None, str | None]]:
+        result_queue: queue.Queue[tuple[str, str | None, str | None]] = queue.Queue()
+        handler = type("Handler", (_CallbackHandler,), {"result_queue": result_queue})
+        server = HTTPServer(("127.0.0.1", 0), handler)
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+            connection.request("GET", f"/callback?{query}")
+            response = connection.getresponse()
+            body = response.read().decode("utf-8")
+            connection.close()
+        finally:
+            thread.join(timeout=5)
+            server.server_close()
+        return response, body, result_queue.get_nowait()
+
+    def test_success_sends_people_back_to_the_terminal(self):
+        response, body, result = self._get("code=the-code&state=the-state")
+
+        assert result == ("success", "the-code", "the-state")
+        assert response.status == 200
+        assert response.getheader("Content-Type") == "text/html; charset=utf-8"
+        assert '<html lang="en">' in body
+        assert "<title>Return to your terminal | Posit Connect</title>" in body
+        assert "<h1>Return to your terminal</h1>" in body
+        assert "the-code" not in body
+        assert "the-state" not in body
+
+    def test_deny_explains_how_to_try_again(self):
+        _, body, result = self._get("error=access_denied")
+
+        assert result[:2] == ("error", "access_denied")
+        assert "<h1>Sign-in canceled</h1>" in body
+        assert "You chose Deny" in body
+
+    def test_other_errors_show_the_error_code(self):
+        _, body, result = self._get("error=server_error&error_description=database+unavailable")
+
+        assert result == ("error", "server_error", "database unavailable")
+        assert "<h1>Sign-in failed</h1>" in body
+        assert "<code>server_error</code>" in body
+        assert "database unavailable" not in body
+
+    def test_errors_from_the_url_are_not_reflected(self):
+        _, body, _ = self._get("error=%3Cscript%3Ealert(1)%3C%2Fscript%3E&error_description=%3Cimg+src%3Dx%3E")
+
+        assert "<code>unknown_error</code>" in body
+        assert "<script>" not in body
+        assert "alert(1)" not in body
+        assert "<img" not in body
+
+    def test_missing_code(self):
+        _, body, result = self._get("state=the-state")
+
+        assert result[:2] == ("error", "no_code")
+        assert "<h1>Sign-in didn't finish</h1>" in body
 
 
 def test_callback_server_log_does_not_include_request_line():

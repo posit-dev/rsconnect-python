@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import errno
 import hashlib
+import html
 import os
 import queue
 import secrets
@@ -295,6 +296,117 @@ def _exchange_code_for_token(
     return data
 
 
+# The page the browser shows after Posit Connect redirects back to the CLI. It
+# is self-contained (inline CSS and SVG, no external requests) because the
+# local callback server answers only one request. The teal gradient matches
+# Connect's restyled consent screen; white text on #297075 meets WCAG AA.
+# The page is served before the CLI checks the state and exchanges the code, so
+# the success copy sends people back to the terminal rather than claiming they
+# are signed in.
+_CALLBACK_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} | Posit Connect</title>
+<style>
+body {{
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  box-sizing: border-box;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+  color: #fff;
+  background: linear-gradient(135deg, #297075, #1b4a4e);
+}}
+main {{ width: 100%; max-width: 26rem; }}
+.product {{ margin: 0 0 1.5rem; font-size: .875rem; font-weight: 600; letter-spacing: .02em; opacity: .9; }}
+.card {{
+  display: flex;
+  gap: 1rem;
+  align-items: flex-start;
+  padding: 1.5rem;
+  border-radius: .75rem;
+  background: #fff;
+  color: #374151;
+  box-shadow: 0 20px 25px -5px rgb(0 0 0 / .2), 0 8px 10px -6px rgb(0 0 0 / .2);
+}}
+.icon {{ flex: none; width: 2.5rem; height: 2.5rem; }}
+h1 {{ margin: 0 0 .25rem; font-size: 1.125rem; line-height: 1.4; color: #111827; }}
+p {{ margin: 0; }}
+.card p + p {{ margin-top: .5rem; }}
+code {{ font-size: .875em; padding: .1em .3em; border-radius: .25rem; background: #f3f4f6; }}
+</style>
+</head>
+<body>
+<main>
+<p class="product">Posit Connect</p>
+<div class="card">
+{icon}
+<div>
+<h1>{heading}</h1>
+{body}
+</div>
+</div>
+</main>
+</body>
+</html>
+"""
+
+_SUCCESS_ICON = (
+    '<svg class="icon" viewBox="0 0 40 40" aria-hidden="true">'
+    '<circle cx="20" cy="20" r="20" fill="#dcfce7"/>'
+    '<path d="M12 20.5l5.5 5.5L28 15" fill="none" stroke="#15803d" stroke-width="3" '
+    'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+)
+
+_FAILURE_ICON = (
+    '<svg class="icon" viewBox="0 0 40 40" aria-hidden="true">'
+    '<circle cx="20" cy="20" r="20" fill="#fee2e2"/>'
+    '<path d="M14 14l12 12M26 14L14 26" fill="none" stroke="#b91c1c" stroke-width="3" '
+    'stroke-linecap="round"/></svg>'
+)
+
+
+def _callback_page(title: str, heading: str, paragraphs: Iterable[str], succeeded: bool) -> bytes:
+    """Render the callback page. ``paragraphs`` are trusted HTML fragments."""
+    return _CALLBACK_PAGE.format(
+        title=html.escape(title, quote=False),
+        heading=html.escape(heading, quote=False),
+        body="\n".join(f"<p>{paragraph}</p>" for paragraph in paragraphs),
+        icon=_SUCCESS_ICON if succeeded else _FAILURE_ICON,
+    ).encode("utf-8")
+
+
+def _callback_error_page(error: str) -> bytes:
+    if error == "access_denied":
+        return _callback_page(
+            "Sign-in canceled",
+            "Sign-in canceled",
+            [
+                "You chose Deny, so the CLI was not signed in.",
+                "You can close this tab. To try again, run the command again.",
+            ],
+            succeeded=False,
+        )
+    # Show only a known OAuth error code: the description and any unknown
+    # code come from the redirect URL, which anyone can craft.
+    code = html.escape(_safe_oauth_error_code(error))
+    return _callback_page(
+        "Sign-in failed",
+        "Sign-in failed",
+        [
+            f"Posit Connect returned the error <code>{code}</code>.",
+            "You can close this tab. Check your terminal for details.",
+        ],
+        succeeded=False,
+    )
+
+
 class _CallbackHandler(BaseHTTPRequestHandler):
     """HTTP request handler for the OAuth redirect callback."""
 
@@ -306,21 +418,37 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         state = qs.get("state", [None])[0]
         error = qs.get("error", [None])[0]
 
-        self.send_response(200)
-        self.send_header("Content-Type", "text/html")
-        self.end_headers()
-
         if error:
-            self.wfile.write(b"<html><body><h1>Authentication failed.</h1><p>You may close this tab.</p></body></html>")
+            page = _callback_error_page(error)
             self.result_queue.put(("error", error, qs.get("error_description", [""])[0]))
         elif code:
-            self.wfile.write(
-                b"<html><body><h1>Authentication successful!</h1><p>You may close this tab.</p></body></html>"
+            page = _callback_page(
+                "Return to your terminal",
+                "Return to your terminal",
+                [
+                    "Posit Connect approved the sign-in. The CLI finishes signing you in from here.",
+                    "You can close this tab.",
+                ],
+                succeeded=True,
             )
             self.result_queue.put(("success", code, state))
         else:
-            self.wfile.write(b"<html><body><h1>Unexpected response.</h1></body></html>")
+            page = _callback_page(
+                "Sign-in didn't finish",
+                "Sign-in didn't finish",
+                [
+                    "This page didn't receive an authorization code from Posit Connect.",
+                    "You can close this tab. To try again, run the command again.",
+                ],
+                succeeded=False,
+            )
             self.result_queue.put(("error", "no_code", "No authorization code in callback"))
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(page)))
+        self.end_headers()
+        self.wfile.write(page)
 
     def log_message(self, format: str, *args: object) -> None:
         logger.debug("OAuth callback server handled a request.")
