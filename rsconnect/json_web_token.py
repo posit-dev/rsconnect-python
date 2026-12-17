@@ -12,6 +12,7 @@ import ssl
 from datetime import datetime, timedelta, UTC
 from http.client import HTTPException
 from typing import Any
+from uuid import uuid4
 
 import jwt
 
@@ -185,5 +186,5 @@ class TokenGenerator:
         self.encoder = JWTEncoder(DEFAULT_ISSUER, DEFAULT_AUDIENCE, secret)
 
     def bootstrap(self):
-        custom_claims = {"scope": BOOTSTRAP_SCOPE}
+        custom_claims = {"scope": BOOTSTRAP_SCOPE, "jti": str(uuid4())}
         return self.encoder.new_token(custom_claims, BOOTSTRAP_EXP)
