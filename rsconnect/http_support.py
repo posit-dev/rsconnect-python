@@ -465,6 +465,7 @@ class HTTPServer:
         self.request_timeout = request_timeout
         self.request_deadline = request_deadline
         self._suppress_oauth_response_logging = False
+        self._discard_invalid_utf8_response = False
         self._proxy_headers = _get_proxy_headers()
 
         self._inject_cookies()
@@ -727,7 +728,13 @@ class HTTPServer:
             try:
                 response, response_body = self._request_with_deadline(conn, method, full_uri, body, headers)
                 if decode_response:
-                    response_body = response_body.decode("utf-8").strip()
+                    try:
+                        response_body = response_body.decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        if not self._discard_invalid_utf8_response:
+                            raise
+                        logger.debug("Response body is not valid UTF-8.")
+                        response_body = ""
 
                 self._log_response(response, response_body)
             finally:

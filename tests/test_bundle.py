@@ -407,8 +407,7 @@ class TestBundle(TestCase):
 
             reqs = tar.extractfile("requirements.txt").read()
 
-            # these are the dependencies declared in our setup.py
-            self.assertIn(b"six", reqs)
+            self.assertIn(b"\npackaging==", reqs.lower())
 
             manifest = json.loads(tar.extractfile("manifest.json").read().decode("utf-8"))
 

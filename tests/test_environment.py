@@ -94,8 +94,7 @@ class TestEnvironment(TestCase):
     def test_pip_freeze(self):
         result = Environment.create_python_environment(get_dir("pip2"), requirements_file=None)
 
-        # these are the dependencies declared in our pyproject.toml
-        self.assertIn("six", result.contents)
+        self.assertIn("\npackaging==", result.contents.lower())
         self.assertIn("click", result.contents.lower())
 
         self.assertTrue(version_re.match(result.pip))
