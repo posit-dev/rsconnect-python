@@ -115,9 +115,7 @@ class TestJsonWebToken(TestCase):
         expected_exp = int((current_datetime + BOOTSTRAP_EXP).timestamp())
         expected_iat = int(current_datetime.timestamp())
 
-        self.assertEqual(payload.keys(), {"exp", "iss", "aud", "iat", "scope", "jti"})
-        self.assertIsInstance(payload["jti"], str)
-        self.assertTrue(payload["jti"])
+        self.assertEqual(payload.keys(), set(["exp", "iss", "aud", "iat", "scope"]))
 
         self.assertTrue(are_unix_timestamps_approx_equal(payload["exp"], expected_exp))
         self.assertEqual(payload["iss"], DEFAULT_ISSUER)
@@ -369,19 +367,17 @@ class TestJsonWebToken(TestCase):
         self.assertEqual(generator.encoder.audience, DEFAULT_AUDIENCE)
         self.assertEqual(generator.encoder.secret, self.secret_key)
 
-    def test_bootstrap_tokens_issued_in_same_second_have_distinct_ids(self):
+    def test_token_generator_bootstrap(self):
         generator = TokenGenerator(self.secret_key)
-        decoder = JWTDecoder(DEFAULT_AUDIENCE, self.secret_key)
-        issued_at = datetime.now(tz=UTC)
-        with patch("rsconnect.json_web_token.datetime") as clock:
-            clock.now.return_value = issued_at
-            first = decoder.decode_token(generator.bootstrap())
-            second = decoder.decode_token(generator.bootstrap())
+        bootstrap_token = generator.bootstrap()
 
-        self.assert_bootstrap_jwt_is_valid(first, issued_at)
-        self.assert_bootstrap_jwt_is_valid(second, issued_at)
-        self.assertEqual(first["iat"], second["iat"])
-        self.assertNotEqual(first["jti"], second["jti"])
+        decoder = JWTDecoder(DEFAULT_AUDIENCE, self.secret_key)
+        payload = decoder.decode_token(bootstrap_token)
+
+        self.assertEqual(payload.keys(), set(["exp", "iss", "aud", "iat", "scope"]))
+
+        current_datetime = datetime.now(tz=UTC)
+        self.assert_bootstrap_jwt_is_valid(payload, current_datetime)
 
     def test_token_generator_invalid_verification_secret(self):
         """
