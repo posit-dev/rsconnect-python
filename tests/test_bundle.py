@@ -3974,10 +3974,11 @@ class TestNodeJSManifest:
         assert manifest["version"] == 1
         assert manifest["metadata"]["appmode"] == "nodejs"
         assert manifest["metadata"]["entrypoint"] == "app.js"
-        assert manifest["node"]["version"] == "22.22.1"
-        assert manifest["node"]["package_manager"]["name"] == "npm"
-        assert manifest["node"]["package_manager"]["version"] == "10.9.2"
-        assert manifest["node"]["package_manager"]["package_file"] == "package.json"
+        assert "node" not in manifest
+        assert manifest["nodejs"]["version"] == "22.22.1"
+        assert manifest["nodejs"]["package_manager"]["name"] == "npm"
+        assert manifest["nodejs"]["package_manager"]["version"] == "10.9.2"
+        assert manifest["nodejs"]["package_manager"]["package_file"] == "package.json"
         assert manifest["locale"] == "en_US"
 
     def test_manifest_files(self):
@@ -3996,11 +3997,16 @@ class TestNodeJSManifest:
 
         assert manifest["environment"]["image"] == "ghcr.io/test"
 
-    def test_manifest_with_env_management(self):
+    @pytest.mark.parametrize("env_management_node", [False, True])
+    def test_manifest_with_env_management(self, env_management_node):
         env = _make_node_env()
-        manifest, _ = make_nodejs_manifest(_NODE_EXPRESS_DIR, "app.js", env, [], [], env_management_node=False)
+        manifest, _ = make_nodejs_manifest(
+            _NODE_EXPRESS_DIR, "app.js", env, [], [], env_management_node=env_management_node
+        )
 
-        assert manifest["environment"]["environment_management"]["node"] is False
+        env_mgmt = manifest["environment"]["environment_management"]
+        assert env_mgmt == {"nodejs": env_management_node}
+        assert "node" not in env_mgmt
 
     def test_manifest_excludes_node_modules(self, tmp_path):
         # Create a dir with node_modules
@@ -4055,13 +4061,15 @@ class TestNodeJSBundle:
 
     def test_bundle_manifest_content(self):
         env = _make_node_env()
-        bundle_file = make_nodejs_bundle(_NODE_EXPRESS_DIR, "app.js", env, [], [])
+        bundle_file = make_nodejs_bundle(_NODE_EXPRESS_DIR, "app.js", env, [], [], env_management_node=False)
 
         with tarfile.open(mode="r:gz", fileobj=bundle_file) as tar:
             manifest = json.loads(tar.extractfile("manifest.json").read().decode("utf-8"))
             assert manifest["metadata"]["appmode"] == "nodejs"
             assert manifest["metadata"]["entrypoint"] == "app.js"
-            assert manifest["node"]["version"] == "22.22.1"
+            assert "node" not in manifest
+            assert manifest["nodejs"]["version"] == "22.22.1"
+            assert manifest["environment"]["environment_management"] == {"nodejs": False}
 
     def test_bundle_excludes_node_modules(self, tmp_path):
         (tmp_path / "package.json").write_text('{"dependencies":{}}')
@@ -4087,7 +4095,8 @@ class TestNodeJSTypeScriptBundle:
 
         assert manifest["metadata"]["appmode"] == "nodejs"
         assert manifest["metadata"]["entrypoint"] == "app.ts"
-        assert manifest["node"]["version"] == "24.14.0"
+        assert "node" not in manifest
+        assert manifest["nodejs"]["version"] == "24.14.0"
 
     def test_ts_manifest_files(self):
         env = _make_node_env(node_version="24.14.0")

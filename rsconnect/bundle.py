@@ -174,7 +174,7 @@ class ManifestDataEnvironmentPython(TypedDict):
 
 class ManifestDataEnvironment(TypedDict):
     image: NotRequired[str]
-    environment_management: NotRequired[dict[Literal["python", "r", "node"], bool]]
+    environment_management: NotRequired[dict[Literal["python", "r", "nodejs"], bool]]
     python: NotRequired[ManifestDataEnvironmentPython]
 
 
@@ -219,7 +219,7 @@ class ManifestData(TypedDict):
     jupyter: NotRequired[ManifestDataJupyter]
     quarto: NotRequired[ManifestDataQuarto]
     python: NotRequired[ManifestDataPython]
-    node: NotRequired[ManifestDataNode]
+    nodejs: NotRequired[ManifestDataNode]
     platform: NotRequired[str]
     packages: NotRequired[dict[str, ManifestDataRPackage]]
     environment: NotRequired[ManifestDataEnvironment]
@@ -1594,7 +1594,7 @@ def make_nodejs_manifest(
             "appmode": AppModes.NODE_JS.name(),
             "entrypoint": entry_point,
         },
-        "node": {
+        "nodejs": {
             "version": node_environment.node_version,
             "package_manager": {
                 "name": "npm",
@@ -1613,7 +1613,7 @@ def make_nodejs_manifest(
         if image:
             manifest_environment["image"] = image
         if env_management_node is not None:
-            manifest_environment["environment_management"] = {"node": env_management_node}
+            manifest_environment["environment_management"] = {"nodejs": env_management_node}
         manifest["environment"] = manifest_environment
 
     for rel_path in relevant_files:
