@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Help text and messages name commands the way the CLI was invoked, so when another CLI mounts these commands (e.g. `posit connect`), they say `posit connect server add` rather than `rsconnect add`. They name the server-management commands under `server` (`server add`, `server remove`, `server bootstrap`) rather than their hidden top-level aliases. [#1005](https://github.com/posit-dev/rsconnect-python/issues/1005)
 - `details` (`server details`) shows the Connect version and installed Python versions for servers added with `login`, using the OAuth login, as it does for servers added with an API key.
+- A `.python-version` file with a UTF-8 BOM, comment lines or more than one version is no longer rejected as an invalid constraint. Comments are skipped and the first version is used, as pyenv and uv do. A file that is not UTF-8 is reported and ignored instead of ending the command with a `UnicodeDecodeError`.
 
 ## [1.34.1] - 2026-11-19
 

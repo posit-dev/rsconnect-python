@@ -1,3 +1,4 @@
+import codecs
 import os
 import pathlib
 import tempfile
@@ -208,3 +209,28 @@ def test_python_version_file_adapt(content, expected):
                 assert detect_python_version_requirement(tmpdir) == expected
         finally:
             os.remove(tmpfile.name)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "\ufeff3.11\n",
+        "# managed by uv\n3.11\n",
+        "3.11\r\n3.10\r\n",
+        "\n3.11\n\n# fallback\n3.10\n",
+    ],
+    ids=["bom", "comment", "two-versions-crlf", "blank-lines"],
+)
+def test_pyversion_file_with_bom_comments_or_several_versions(tmp_path, content):
+    (tmp_path / ".python-version").write_bytes(content.encode("utf-8"))
+
+    assert detect_python_version_requirement(tmp_path) == "~=3.11.0"
+
+
+def test_pyversion_file_not_utf8_is_ignored(tmp_path, caplog):
+    # What `echo 3.11 > .python-version` writes in Windows PowerShell 5.
+    (tmp_path / ".python-version").write_bytes(codecs.BOM_UTF16_LE + "3.11\r\n".encode("utf-16-le"))
+    (tmp_path / "pyproject.toml").write_text('[project]\nrequires-python = ">=3.9"\n')
+
+    assert detect_python_version_requirement(tmp_path) == ">=3.9"
+    assert "not a UTF-8 file" in caplog.text
