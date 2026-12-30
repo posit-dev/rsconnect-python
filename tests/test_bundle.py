@@ -16,6 +16,7 @@ import uv
 
 import rsconnect.bundle
 from rsconnect.bundle import (
+    create_file_list,
     Manifest,
     _default_title,
     _default_title_from_manifest,
@@ -4181,3 +4182,16 @@ def test_write_api_manifest_checksum_matches_crlf_requirements_file(tmp_path: Pa
 
     manifest = json.loads((tmp_path / "manifest.json").read_text())
     assert manifest["files"]["requirements.txt"]["checksum"] == file_checksum(tmp_path / "requirements.txt")
+
+
+@pytest.mark.parametrize("directory_name", ["app", "app [v2]"])
+def test_create_file_list_glob_excludes_in_directory_with_brackets(tmp_path, directory_name):
+    project = tmp_path / directory_name
+    (project / "logs").mkdir(parents=True)
+    (project / "output[1]").mkdir()
+    for name in ("app.py", "data.csv", "logs/run.log", "output[1]/result.txt"):
+        (project / name).write_text("x")
+
+    files = create_file_list(str(project), [], ["*.csv", "logs/*.log", "output[1]"])
+
+    assert files == ["app.py"]
