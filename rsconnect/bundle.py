@@ -4,6 +4,7 @@ Manifest generation and bundling utilities
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import io
 import json
@@ -1107,6 +1108,10 @@ def create_glob_set(directory: str | Path, excludes: Sequence[str]) -> GlobSet:
             # Special handling, if they gave us just a dir then "do the right thing".
             if isdir(file_pattern):
                 file_pattern = join(file_pattern, "**/*")
+            # GlobMatcher compares a pattern ending in "/**/*" as a plain prefix. In any other
+            # pattern, characters such as "[" in the directory name must be escaped.
+            if not Path(file_pattern).as_posix().endswith("/**/*"):
+                file_pattern = join(glob.escape(str(directory)), pattern)
             work.append(file_pattern)
 
     return GlobSet(work)
