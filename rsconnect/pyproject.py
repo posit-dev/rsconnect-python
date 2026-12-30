@@ -127,9 +127,19 @@ def parse_pyversion_python_requires(pyversion_file: pathlib.Path) -> str | None:
 
     Assumes that the .python-version file exists, is accessible and well formatted.
 
+    Like pyenv and uv, skips blank lines and lines starting with "#", and takes
+    the first version listed when there are several. A UTF-8 BOM is ignored.
+
     Returns None if the field is not found.
     """
-    return adapt_python_requires(pyversion_file.read_text().strip())
+    try:
+        content = pyversion_file.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as err:
+        raise InvalidVersionConstraintError(f"not a UTF-8 file: {err}") from err
+
+    lines = (line.strip() for line in content.splitlines())
+    version = next((line for line in lines if line and not line.startswith("#")), "")
+    return adapt_python_requires(version)
 
 
 def adapt_python_requires(
